@@ -70,7 +70,7 @@ namespace H3Studio
 
         public MainForm()
         {
-            Text = "大圣Ai · H3 本地生成器 " + AppInfo.Version;
+            Text = "大圣Ai · h3-ncnn-Studio " + AppInfo.Version;
             ClientSize = new Size(1020, 900);
             MinimumSize = new Size(1020, 900);
             StartPosition = FormStartPosition.CenterScreen;
@@ -106,7 +106,7 @@ namespace H3Studio
             Controls.Add(head);
 
             Label title = new Label();
-            title.Text = "大圣Ai · H3 本地生成器";
+            title.Text = "大圣Ai · h3-ncnn-Studio";
             title.ForeColor = Color.White;
             title.Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
             title.SetBounds(14, 6, 520, 30);
