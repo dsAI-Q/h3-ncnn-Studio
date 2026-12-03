@@ -530,11 +530,35 @@ namespace H3Studio
 
         void RefreshFormatHint()
         {
-            if (cboFormat == null || lblStatus == null) return;
+            if (cboFormat == null) return;
             bool mp4 = cboFormat.SelectedIndex == 2;
-            if (!mp4) return;
-            lblStatus.Text = "MP4：h3 先出 webm，跑完用 ffmpeg 转码（需要 ffmpeg）";
-            lblStatus.ForeColor = Color.FromArgb(120, 80, 20);
+            if (mp4 && lblStatus != null)
+            {
+                lblStatus.Text = "MP4：h3 先出 webm，跑完用 ffmpeg 转码（需要 ffmpeg）";
+                lblStatus.ForeColor = Color.FromArgb(120, 80, 20);
+            }
+            SyncOutputExtension();
+        }
+
+        // 切格式时把输出文件名的扩展名一起改掉（.webm/.mkv/.mp4 之间）
+        void SyncOutputExtension()
+        {
+            if (cboFormat == null || txtOutput == null) return;
+            string p = txtOutput.Text.Trim();
+            if (p.Length == 0) return;
+            string want = CurrentFormatExt();
+            string cur = "";
+            try { cur = Path.GetExtension(p).ToLowerInvariant(); } catch { }
+            if (cur == ".webm" || cur == ".mkv" || cur == ".mp4")
+            {
+                string np = Path.ChangeExtension(p, want);
+                if (np != p) txtOutput.Text = np;
+            }
+        }
+
+        string CurrentFormatExt()
+        {
+            return cboFormat.SelectedIndex == 1 ? ".mkv" : (cboFormat.SelectedIndex == 2 ? ".mp4" : ".webm");
         }
 
         void BuildBottom()
@@ -740,7 +764,7 @@ namespace H3Studio
             string cur = txtOutput.Text.Trim();
             string dir = null;
             try { dir = Path.GetDirectoryName(cur); } catch { }
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) dir = AppInfo.DefaultOutputRoot;
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) dir = Core.SafeOutputRoot();
             try { Directory.CreateDirectory(dir); } catch { }
 
             string ext = cboFormat.SelectedIndex == 1 ? ".mkv" : (cboFormat.SelectedIndex == 2 ? ".mp4" : ".webm");
@@ -895,6 +919,14 @@ namespace H3Studio
 
             H3Job j = BuildJob(estimate);
             SetDefaultOutput(j);
+            // 输出扩展名必须和当前格式一致，否则会出“webm 里装 mp4”或名字对不上的问题
+            string wantExt = j.Mp4 ? ".mp4" : "." + j.Format;
+            string haveExt = "";
+            try { haveExt = Path.GetExtension(j.Output).ToLowerInvariant(); } catch { }
+            if (haveExt.Length == 0 || haveExt == ".webm" || haveExt == ".mkv" || haveExt == ".mp4")
+            {
+                if (haveExt != wantExt) j.Output = Path.ChangeExtension(j.Output, wantExt);
+            }
             string err = Core.Validate(j);
             if (err != null && !estimate)
             {
@@ -916,7 +948,7 @@ namespace H3Studio
                     MessageBox.Show(this, "输出选了 MP4，但没找到 ffmpeg.exe。\r\n\r\n把 ffmpeg 放进 PATH（或程序目录）再试，或者把输出格式改回 .webm / .mkv。", "缺少 ffmpeg", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
-                string odir = Path.GetDirectoryName(j.Output) ?? AppInfo.DefaultOutputRoot;
+                string odir = Path.GetDirectoryName(j.Output) ?? Core.SafeOutputRoot();
                 directoryEnsure(odir);
                 j.EncodePath = Path.Combine(odir, Path.GetFileNameWithoutExtension(j.Output) + ".encode.webm");
             }
@@ -1021,7 +1053,7 @@ namespace H3Studio
         void SetDefaultOutput(H3Job j)
         {
             if (!string.IsNullOrEmpty(j.Output)) return;
-            string dir = Path.Combine(AppInfo.DefaultOutputRoot, DateTime.Now.ToString("yyyyMMdd_HHmm"));
+            string dir = Path.Combine(Core.SafeOutputRoot(), DateTime.Now.ToString("yyyyMMdd_HHmm"));
             string ext = j.Mp4 ? ".mp4" : "." + j.Format;
             directoryEnsure(dir);
             j.Output = Path.Combine(dir, "h3_" + j.Mode + "_" + DateTime.Now.ToString("HHmmss") + ext);
@@ -1342,6 +1374,11 @@ namespace H3Studio
             {
                 H3Job j = BuildJob(false);
                 SetDefaultOutput(j);
+                if (j.Mp4)
+                {
+                    string odir = Path.GetDirectoryName(j.Output) ?? Core.SafeOutputRoot();
+                    j.EncodePath = Path.Combine(odir, Path.GetFileNameWithoutExtension(j.Output) + ".encode.webm");
+                }
                 string line = Core.BuildArgumentLine(j);
                 Clipboard.SetText("\"" + txtExe.Text.Trim() + "\" " + line);
                 lblStatus.Text = "命令行已复制到剪贴板";
@@ -1358,7 +1395,7 @@ namespace H3Studio
             string f = txtOutput.Text.Trim();
             string dir = null;
             try { dir = Path.GetDirectoryName(f); } catch { }
-            if (dir == null || !Directory.Exists(dir)) dir = AppInfo.DefaultOutputRoot;
+            if (dir == null || !Directory.Exists(dir)) dir = Core.SafeOutputRoot();
             try { Directory.CreateDirectory(dir); } catch { }
             try { Process.Start("explorer.exe", "\"" + dir + "\""); } catch { }
         }
@@ -1584,6 +1621,8 @@ namespace H3Studio
                 txtLora.Text = Core.GetStr(c, "lora", "");
                 txtOutput.Text = Core.GetStr(c, "output", "");
                 if (txtTmp != null) txtTmp.Text = Core.GetStr(c, "tmpdir", "");
+                // 配置里的输出名可能还是旧格式的扩展名，按当前格式改一次
+                SyncOutputExtension();
             }
             catch { }
         }
