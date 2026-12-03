@@ -1,0 +1,135 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace H3Studio
+{
+    static class SelfTest
+    {
+        public static int Run(Action<string> log)
+        {
+            int fail = 0;
+            Action<bool, string> check = delegate(bool ok, string name)
+            {
+                if (ok) { if (log != null) log("PASS  " + name); }
+                else { fail++; if (log != null) log("FAIL  " + name); }
+            };
+
+            // 1) T2VA 基本参数拼装
+            H3Job j = new H3Job();
+            j.Mode = "t2va";
+            j.Prompt = "a red teapot";
+            j.Width = 384; j.Height = 256; j.Frames = 56;
+            j.Output = @"E:\out\a.webm";
+            string line = Core.BuildArgumentLine(j);
+            check(line.StartsWith("-t t2va -p "), "T2VA：以 -t t2va -p 开头");
+            check(line.Contains("-s 384,256"), "T2VA：分辨率拼成 384,256");
+            check(line.Contains("-f 56"), "T2VA：帧数");
+            check(line.Contains("-l 50"), "T2VA：默认步数 50");
+            check(line.Contains("-r 42"), "T2VA：默认种子 42");
+            check(line.Contains("--vram-budget 14336"), "T2VA：默认显存预算 14336");
+            check(line.EndsWith("-o E:\\out\\a.webm") || line.EndsWith("-o \"E:\\out\\a.webm\""), "T2VA：输出在末尾");
+
+            // 2) 提示词带空格要加引号
+            j.Prompt = "a red teapot rotates";
+            line = Core.BuildArgumentLine(j);
+            check(line.Contains("\"a red teapot rotates\""), "提示词含空格时加引号");
+
+            // 3) FL2VA：3 张关键帧 → 2 段
+            H3Job f = new H3Job();
+            f.Mode = "fl2va";
+            f.Prompt = "turn it blue";
+            f.Width = 384; f.Height = 256;
+            f.Output = @"E:\out\f.webm";
+            f.Images.Add(@"C:\a.png"); f.Images.Add(@"C:\b.png"); f.Images.Add(@"C:\c.png");
+            f.SegFrames.Add(56); f.SegFrames.Add(64);
+            f.SegPrompts.Add("seg one"); f.SegPrompts.Add("seg two");
+            string fl = Core.BuildArgumentLine(f);
+            check(f.SegCount == 2, "FL2VA：3 张关键帧 = 2 段");
+            check(CountOf(fl, "-i ") == 3, "FL2VA：3 个 -i");
+            check(CountOf(fl, "-f ") == 2 && fl.Contains("-f 56") && fl.Contains("-f 64"), "FL2VA：每段一个 -f");
+            check(CountOf(fl, "-p ") == 3, "FL2VA：共享提示词 + 2 段提示词");
+
+            // 4) FL2VA 帧数留空 → 用默认帧数补齐
+            H3Job f2 = new H3Job();
+            f2.Mode = "fl2va"; f2.Prompt = "x"; f2.Output = @"E:\out\f2.webm";
+            f2.Images.Add(@"C:\a.png"); f2.Images.Add(@"C:\b.png");
+            List<int> rf = Core.ResolveSegFrames(f2);
+            check(rf.Count == 1 && rf[0] == f2.Frames, "FL2VA：段帧数留空时用默认帧数");
+
+            // 5) 校验：分辨率必须是 32 的倍数
+            H3Job bad = new H3Job();
+            bad.Prompt = "x"; bad.Output = @"E:\out\x.webm"; bad.Width = 400; bad.Height = 250;
+            check(Core.Validate(bad) != null, "校验：400×250 被拦下（非 32 倍数）");
+            bad.Width = 384; bad.Height = 256;
+            check(Core.Validate(bad) == null, "校验：384×256 通过");
+
+            // 6) 校验：FL2VA 只有 1 张关键帧要报错
+            H3Job one = new H3Job();
+            one.Mode = "fl2va"; one.Prompt = "x"; one.Output = @"E:\out\x.webm";
+            one.Images.Add(@"C:\a.png");
+            check(Core.Validate(one) != null, "校验：FL2VA 只有 1 张关键帧被拦下");
+
+            // 7) 校验：段帧数个数不对要报错
+            H3Job seg = new H3Job();
+            seg.Mode = "fl2va"; seg.Prompt = "x"; seg.Output = @"E:\out\x.webm";
+            seg.Images.Add(@"C:\a.png"); seg.Images.Add(@"C:\b.png"); seg.Images.Add(@"C:\c.png");
+            seg.SegFrames.Add(56);
+            check(Core.Validate(seg) != null, "校验：段帧数个数不对被拦下");
+
+            // 8) 校验：Ref2VA 没有任何参考要报错
+            H3Job r = new H3Job();
+            r.Mode = "ref2va"; r.Prompt = "x"; r.Output = @"E:\out\x.webm";
+            check(Core.Validate(r) != null, "校验：Ref2VA 无参考被拦下");
+
+            // 9) 进度解析
+            int pct; string lbl;
+            check(Core.TryParseProgress("DiT 1/2 3.29 s", out pct, out lbl) && pct == 50, "进度：DiT 1/2 → 50%");
+            check(Core.TryParseProgress("video VAE 2/3", out pct, out lbl) && pct == 66, "进度：video VAE 2/3 → 66%");
+            check(Core.TryParseProgress("step 5/50", out pct, out lbl) && pct == 10, "进度：step 5/50 → 10%");
+            check(Core.TryParseProgress("frame 12/24", out pct, out lbl) && pct == 50, "进度：frame 12/24 → 50%");
+            check(Core.TryParseProgress("  37% done", out pct, out lbl) && pct == 37, "进度：37% → 37%");
+            check(!Core.TryParseProgress("loading models", out pct, out lbl), "进度：无关行不误判");
+
+            // 10) 参数引号
+            check(Core.Quote("plain") == "plain", "引号：普通串不加引号");
+            check(Core.Quote("a b").StartsWith("\""), "引号：含空格加引号");
+
+            // 11) 高级参数
+            H3Job adv = new H3Job();
+            adv.Prompt = "x"; adv.Output = @"E:\o\a.webm";
+            adv.RoughMode = 2; adv.Bake = "both"; adv.KvCacheMiB = 2048;
+            adv.RamBudget = 16384; adv.VramBudget = 10240; adv.Device = 0;
+            adv.LoRas.Add(@"C:\l1.safetensors"); adv.LoRas.Add(@"C:\l2.safetensors");
+            adv.LoRaScales.Add(0.8); adv.LoRaScales.Add(1.2);
+            string a = Core.BuildArgumentLine(adv);
+            check(a.Contains("--rough-mode 2"), "高级：rough-mode");
+            check(a.Contains("--bake-modulations both"), "高级：bake-modulations");
+            check(a.Contains("--kv-cache-mib 2048"), "高级：kv-cache");
+            check(a.Contains("--ram-budget 16384"), "高级：ram-budget");
+            check(a.Contains("--vram-budget 10240"), "高级：vram-budget");
+            check(a.Contains("-g 0"), "高级：显卡序号");
+            check(CountOf(a, "--lora ") == 2, "高级：两个 --lora");
+            check(a.Contains("--lora-scale 0.8,1.2"), "高级：lora 强度顺序");
+
+            // 12) estimate 开关
+            H3Job est = new H3Job();
+            est.Prompt = "x"; est.Output = @"E:\o\a.webm"; est.Estimate = true;
+            check(Core.BuildArgumentLine(est).Contains("--estimate-memory"), "高级：--estimate-memory");
+
+            // 13) 输出默认目录规则
+            check(AppInfo.DefaultOutputRoot.EndsWith("output"), "默认输出根目录在 output");
+            check(AppInfo.DefaultModelDir.EndsWith("h3"), "默认模型目录以 h3 结尾");
+
+            if (log != null) log("---- 自检结束：失败 " + fail + " 项 ----");
+            return fail;
+        }
+
+        static int CountOf(string s, string token)
+        {
+            int n = 0, i = 0;
+            while ((i = s.IndexOf(token, i, StringComparison.Ordinal)) >= 0) { n++; i += token.Length; }
+            return n;
+        }
+    }
+}
