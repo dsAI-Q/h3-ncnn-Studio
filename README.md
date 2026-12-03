@@ -1,0 +1,86 @@
+# 大圣Ai · H3 本地生成器
+
+把 [h3-ncnn-vulkan](https://github.com/nihui/h3-ncnn-vulkan)（MiniMax-H3 的 ncnn/Vulkan 版，纯 CLI）封装成 Windows 桌面工具。
+三种工作流、全部命令行参数都能在界面上调，底层仍然调用原来的 `h3-ncnn-vulkan.exe`，不重写推理。
+
+![主界面](screenshots/main.png)
+
+## 三种模式
+
+| 页签 | 命令行 | 用途 |
+|---|---|---|
+| 文生视频 T2VA | `-t t2va` | 一条提示词直接出带音频的视频 |
+| 首尾帧 FL2VA | `-t fl2va` | 关键帧之间补动画；2 张＝首尾，多张＝中间关键帧，每段可给帧数和提示词 |
+| 多模态参考 Ref2VA | `-t ref2va` | 参考图 + 参考视频/音频，提示词里用 `<Picture 1>`、`<Audio 1>` 指代 |
+
+## 覆盖的全部参数
+
+`-p -o -i -s -f -l -r -m -g -t`、`--last-image`、`--reference-video`、`--reference-audio`、
+`--reference-short-edge`、`--reference-video-short-edge`、`--lora`（可多个）、`--lora-scale`、
+`--bake-modulations`、`--rough-mode`、`--kv-cache-mib`、`--ram-budget`、`--vram-budget`、`--estimate-memory`。
+
+界面上还有：实时日志（tail 运行日志）、进度条与已用时间、取消（结束整棵进程树）、预估显存（只算不跑）、
+检测显存（读 nvidia-smi 自动给预算）、复制完整命令行、参数说明、任务历史 `data/history.jsonl`。
+
+## 快速开始
+
+1. 确认 `E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe` 与 `models\h3`（41 个文件 / 191.9 GB）就绪；
+   换机器就在右上角「程序」里重选，模型目录一行会显示 `6/6 子目录（完整）`。
+2. 选页签、填提示词；16 GB 显卡先用 `384×256 / 56 帧` 试跑。
+3. 显存不够（`available VRAM fell below…`）时点「检测显存」，它会把预算调到「空闲 − 512」。
+
+## 实测（RTX 5070 Ti 16 GB，全部由本 GUI 驱动）
+
+| 模式 | 参数 | 耗时 | 产物 |
+|---|---|---|---|
+| T2VA | 384×256 / 56 帧 / 2 步 / vram 12288 | 283 秒 | VP9 + Opus，2.33 秒 |
+| FL2VA | 2 张关键帧 / 56 帧 / 6 步 | 312 秒 | 同上 |
+| Ref2VA | 1 张参考图（短边 512）/ 56 帧 / 6 步 | 307 秒 | 同上 |
+
+加载权重占大头（conditioning ≈125 s、modulation bank ≈64 s、DiT load ≈95 s），采样本身 3 秒/步。
+
+## 已知限制
+
+- 一次只能跑一个任务（16 GB 卡并发会互相抢显存，程序会检测并拒绝）。
+- 加载阶段可能几分钟没有新日志，状态行显示已用时间。
+- 1920×1088 需要 26 GB 以上显存预算，16 GB 卡不要选。
+- Ref2VA 的「图像短边」默认 512；2048 会要 16 GB 单缓冲，超过 Vulkan 4 GB 上限。
+- 极少数情况下首次为某个步数烘焙调制缓存会报 `cannot create temporary modulation bank: Permission denied`：
+  用界面上的「复制命令行」在 cmd 里跑一次同样参数（bank 会写进模型目录），之后 GUI 直接复用即可。
+- 本工具不修改 `E:\h3-ncnn-vulkan` 里的程序与模型，只往 `output\` 写产物。
+
+## 从源码构建
+
+```bat
+build.cmd
+```
+
+只需 .NET Framework 4.x 自带的 `csc.exe`，无第三方依赖。源码三个文件：
+`H3Studio.cs`（核心与参数拼装）、`MainForm.cs`（界面）、`SelfTest.cs`（自检）。
+
+```bat
+H3Studio.exe --selftest              :: 内置回归测试（25 条）
+H3Studio.exe --shot out.png          :: 界面截图（只画自己窗体）
+H3Studio.exe --run --prompt "..." --steps 6 --vram 12288 --out out.webm
+                                     :: 无人值守跑一条（与点「开始生成」同一条路径）
+```
+
+`--run` 还支持 `--mode t2va|fl2va|ref2va`、`--images "a.png;b.png"`、`--w/--h/--frames/--seed`、
+`--auto-log <路径>`。
+
+## 实现要点
+
+- GUI 通过 `cmd.exe /c` 启动 h3 并把输出重定向到 `data\run-*.log`，再由 GUI tail：
+  直接由窗口程序拉起 h3 时，某些环境下 h3 会写不了临时权重文件。
+- 启动时把自身 CWD 固定到程序目录；给子进程显式设置 `TEMP`/`TMP`/`H3_WEIGHT_TMPDIR`。
+
+## 更新记录
+
+**0.1.0**
+- 首版：三模式页签 + 全部 20 个参数 + 实时日志/进度/取消 + 预估显存 + 检测显存 + 复制命令行 + 自检 25 条
+- 三种模式均已用本 GUI 实跑出片（见上表）
+
+## 许可
+
+- 本项目只是命令行前端；`h3-ncnn-vulkan` 代码 Apache-2.0，模型权重受 MiniMax H3 Community License。
+- 本仓库不含模型文件。
