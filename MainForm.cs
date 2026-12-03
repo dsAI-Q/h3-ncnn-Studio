@@ -35,6 +35,8 @@ namespace H3Studio
         TextBox txtRefVideo, txtRefAudio;
         Button btnPickRefVideo, btnPickRefAudio;
         NumericUpDown numRefShort, numRefVidShort;
+        CheckBox chkAspectFL, chkAspectRef;
+        bool loadingConfig;
 
         // 高级参数
         NumericUpDown numW, numH, numSeconds, numSteps, numSeed, numDevice;
@@ -251,6 +253,16 @@ namespace H3Studio
             txtSegPrompts.SetBounds(516, 166, 456, 56);
             tabFL.Controls.Add(txtSegPrompts);
 
+            // 按第一张关键帧的宽高比生成
+            chkAspectFL = new CheckBox();
+            chkAspectFL.Text = "按第一张关键帧的比例（保持总像素量，宽高对齐 32）";
+            chkAspectFL.SetBounds(516, 228, 456, 22);
+            chkAspectFL.CheckedChanged += delegate
+            {
+                if (chkAspectFL.Checked && !loadingConfig) ApplyAspectFromFirstImage(FirstOf(lstKeys), true);
+            };
+            tabFL.Controls.Add(chkAspectFL);
+
             Label l6 = new Label();
             l6.Text = "末尾帧（可选，--last-image）";
             l6.SetBounds(12, 254, 220, 20);
@@ -347,6 +359,16 @@ namespace H3Studio
             r7.Text = "参考图/视频越大越慢；先用 512 / 768 试。";
             r7.SetBounds(12, 240, 480, 20);
             tabRef.Controls.Add(r7);
+
+            // 按第一张参考图的宽高比生成（保持总像素量，宽高各自对齐 32）
+            chkAspectRef = new CheckBox();
+            chkAspectRef.Text = "按首图比例";
+            chkAspectRef.SetBounds(830, 221, 140, 22);
+            chkAspectRef.CheckedChanged += delegate
+            {
+                if (chkAspectRef.Checked && !loadingConfig) ApplyAspectFromFirstImage(FirstOf(lstRefs), true);
+            };
+            tabRef.Controls.Add(chkAspectRef);
         }
 
         TextBox MakePrompt()
@@ -897,6 +919,50 @@ namespace H3Studio
             }
         }
 
+        static string FirstOf(ListBox box)
+        {
+            if (box == null || box.Items.Count == 0) return null;
+            return Convert.ToString(box.Items[0]);
+        }
+
+        void StatusWarn(string msg)
+        {
+            if (lblStatus == null) return;
+            lblStatus.Text = msg;
+            lblStatus.ForeColor = Color.FromArgb(120, 80, 20);
+        }
+
+        // 按图的比例算输出分辨率：保持总像素量，宽高各自对齐 32
+        void ApplyAspectFromFirstImage(string img, bool warn)
+        {
+            if (string.IsNullOrEmpty(img) || !File.Exists(img))
+            {
+                if (warn) StatusWarn("按首图比例：这一页还没有图，先加一张");
+                return;
+            }
+            try
+            {
+                using (Image im = Image.FromFile(img))
+                {
+                    double ratio = (double)im.Width / im.Height;
+                    double area = (double)numW.Value * (double)numH.Value;
+                    double h2 = Math.Sqrt(area / ratio);
+                    double w2 = h2 * ratio;
+                    int nw = Core.Snap32((int)Math.Round(w2));
+                    int nh = Core.Snap32((int)Math.Round(h2));
+                    nw = (int)Math.Min((double)numW.Maximum, Math.Max((double)numW.Minimum, nw));
+                    nh = (int)Math.Min((double)numH.Maximum, Math.Max((double)numH.Minimum, nh));
+                    numW.Value = nw;
+                    numH.Value = nh;
+                    StatusWarn("按首张图 " + im.Width + "×" + im.Height + " 调整画面：" + nw + "×" + nh + "（面积不变，边对齐 32）");
+                }
+            }
+            catch (Exception ex)
+            {
+                if (warn) StatusWarn("按比例失败：" + ex.Message);
+            }
+        }
+
         // 把宽高对齐到 32 的倍数，变了就在状态栏说一声
         void SnapResolution()
         {
@@ -1028,6 +1094,12 @@ namespace H3Studio
                        "  LOCALAPPDATA=" + (Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "");
             }
             catch { }
+
+            // 勾了「按首图比例」就先按第一张图算画面尺寸（FL2VA 用关键帧、Ref2VA 用参考图）
+            if (tabs.SelectedTab == tabFL && chkAspectFL.Checked)
+                ApplyAspectFromFirstImage(FirstOf(lstKeys), true);
+            else if (tabs.SelectedTab == tabRef && chkAspectRef.Checked)
+                ApplyAspectFromFirstImage(FirstOf(lstRefs), true);
 
             SnapResolution();
             H3Job j = BuildJob(estimate);
@@ -1760,6 +1832,7 @@ namespace H3Studio
         void LoadConfig()
         {
             Dictionary<string, object> c = Core.LoadConfig();
+            loadingConfig = true;
             try
             {
                 txtExe.Text = Core.GetStr(c, "exe", AppInfo.DefaultH3Exe);
@@ -1788,8 +1861,11 @@ namespace H3Studio
                 if (txtTmp != null) txtTmp.Text = Core.GetStr(c, "tmpdir", "");
                 // 配置里的输出名可能还是旧格式的扩展名，按当前格式改一次
                 SyncOutputExtension();
+                chkAspectFL.Checked = Core.GetInt(c, "aspectFL", 0) != 0;
+                chkAspectRef.Checked = Core.GetInt(c, "aspectRef", 0) != 0;
             }
             catch { }
+            finally { loadingConfig = false; }
         }
 
         static decimal Clamp(NumericUpDown n, int v)
@@ -1859,6 +1935,8 @@ namespace H3Studio
             c["lora"] = txtLora.Text;
             c["tmpdir"] = txtTmp == null ? "" : txtTmp.Text.Trim();
             c["output"] = txtOutput.Text.Trim();
+            c["aspectFL"] = chkAspectFL.Checked ? 1 : 0;
+            c["aspectRef"] = chkAspectRef.Checked ? 1 : 0;
             Core.SaveConfig(c);
         }
 
