@@ -1,10 +1,14 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -44,8 +48,9 @@ namespace H3Studio
         Button btnPickOutput, btnStart, btnCancel, btnEstimate, btnCopyCmd, btnHelp, btnOpenOut;
         Label lblStatus;
         ProgressBar bar;
-        TextBox txtLog;
-        Panel brandPanel;
+        RichTextBox txtLog;
+        Font logFont;
+        bool showingAd = true;
 
         // 运行态
         Process proc;
@@ -86,8 +91,7 @@ namespace H3Studio
                 if (lastPercent < 0)
                     lblStatus.Text = "运行中 " + FmtSecs(s) + "（加载权重 / 显存规划阶段）";
             };
-            Append("欢迎使用 H3 本地生成器。把 h3-ncnn-vulkan 的全部参数做成了界面，命令行仍可在「复制命令行」里看到。");
-            Append("首次使用：确认程序路径与模型目录正确，选页签、填提示词、点「开始生成」。");
+            ShowAdCard();
         }
 
         void BuildHeader()
@@ -467,11 +471,13 @@ namespace H3Studio
             g.Controls.Add(tmpHint);
         }
 
+        // 标签必须按文字自适应宽度：固定宽度会盖住右边紧挨着的输入框（z-order 在前）
         Label MkLabel(string t, int x, int y)
         {
             Label l = new Label();
             l.Text = t;
-            l.SetBounds(x, y, 110, 20);
+            l.AutoSize = true;
+            l.Location = new Point(x, y);
             return l;
         }
 
@@ -552,18 +558,33 @@ namespace H3Studio
             bar.Minimum = 0; bar.Maximum = 100;
             Controls.Add(bar);
 
-            brandPanel = BuildBrandPanel();
-            brandPanel.SetBounds(12, 702, 276, 186);
-            Controls.Add(brandPanel);
-
-            txtLog = new TextBox();
+            // 日志框：空闲时显示品牌名片（可复制、链接可点），开始生成后由日志覆盖
+            txtLog = new RichTextBox();
             txtLog.Name = "log";
-            txtLog.SetBounds(296, 702, 712, 186);
-            txtLog.Multiline = true;
+            txtLog.SetBounds(12, 702, 996, 186);
             txtLog.ReadOnly = true;
-            txtLog.ScrollBars = ScrollBars.Vertical;
+            txtLog.BorderStyle = BorderStyle.FixedSingle;
+            txtLog.ScrollBars = RichTextBoxScrollBars.Vertical;
             txtLog.BackColor = Color.White;
-            txtLog.Font = new Font("Consolas", 8.5f);
+            txtLog.DetectUrls = false;
+            txtLog.WordWrap = true;
+            logFont = new Font("Consolas", 8.5f);
+            txtLog.Font = logFont;
+            txtLog.MouseMove += delegate(object s, MouseEventArgs e)
+            {
+                try { txtLog.Cursor = UrlAt(e.Location) == null ? Cursors.IBeam : Cursors.Hand; }
+                catch { }
+            };
+            txtLog.MouseUp += delegate(object s, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left) return;
+                try
+                {
+                    string url = UrlAt(e.Location);
+                    if (url != null) Process.Start(url);
+                }
+                catch { }
+            };
             Controls.Add(txtLog);
         }
 
@@ -745,7 +766,7 @@ namespace H3Studio
             try
             {
                 Append("=== " + msg);
-                string body = "rc=2 " + msg + "\r\n----- log -----\r\n" + txtLog.Text;
+                string body = "rc=2 " + msg + "\r\n----- log -----\r\n" + runLogBuf.ToString();
                 if (!string.IsNullOrEmpty(Program.AutoLogPath)) File.WriteAllText(Program.AutoLogPath, body, new UTF8Encoding(false));
             }
             catch { }
@@ -777,13 +798,14 @@ namespace H3Studio
             }
 
             // 环境自证：不同启动方式（双击 / 计划任务 / 服务）继承的 TEMP、用户目录可能不同
+            string envLine = "";
             try
             {
-                Append("=== 环境：CWD=" + Directory.GetCurrentDirectory() +
+                envLine = "=== 环境：CWD=" + Directory.GetCurrentDirectory() +
                        "  USER=" + Environment.UserName +
                        "  TEMP=" + (Environment.GetEnvironmentVariable("TEMP") ?? "") +
                        "  USERPROFILE=" + (Environment.GetEnvironmentVariable("USERPROFILE") ?? "") +
-                       "  LOCALAPPDATA=" + (Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? ""));
+                       "  LOCALAPPDATA=" + (Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "");
             }
             catch { }
 
@@ -803,6 +825,8 @@ namespace H3Studio
 
             txtOutput.Text = j.Output;
             string line = Core.BuildArgumentLine(j);
+            BeginRunLog();
+            if (envLine.Length > 0) Append(envLine);
             Append(" ");
             Append("=== " + (estimate ? "预估显存（不跑推理）" : "开始生成") + "　" + j.ModeLabel);
             Append("=== " + txtExe.Text.Trim() + " " + line);
@@ -813,7 +837,6 @@ namespace H3Studio
             bar.Value = 0;
             cancelFlag = false;
             if (tickTimer != null) tickTimer.Start();
-            SetBrandVisible(false);
             SetBusy(true, estimate);
             lblStatus.Text = estimate ? "正在计算显存规划…" : "正在启动…";
             lblStatus.ForeColor = Color.FromArgb(20, 90, 160);
@@ -1001,14 +1024,33 @@ namespace H3Studio
         {
             try
             {
-                if (txtLog.Lines.Length > 900)
-                {
-                    List<string> keep = new List<string>();
-                    string[] all = txtLog.Lines;
-                    for (int i = all.Length - 450; i < all.Length; i++) keep.Add(all[i]);
-                    txtLog.Lines = keep.ToArray();
-                }
+                runLogBuf.Append(s).Append("\r\n");
+                if (runLogBuf.Length > 40000) runLogBuf.Remove(0, runLogBuf.Length - 30000);
+                if (showingAd) return;   // 空闲时日志框是品牌名片，不往里写
                 txtLog.AppendText(s + "\r\n");
+                if (txtLog.TextLength > 80000)
+                {
+                    string t = txtLog.Text;
+                    int cut = t.IndexOf('\n', Math.Max(0, t.Length - 40000));
+                    if (cut > 0) txtLog.Text = t.Substring(cut + 1);
+                }
+            }
+            catch { }
+        }
+
+        // 开始生成：清空名片，切到实时日志
+        void BeginRunLog()
+        {
+            showingAd = false;
+            runLogBuf.Length = 0;
+            try
+            {
+                txtLog.Clear();
+                txtLog.SelectAll();
+                txtLog.SelectionFont = logFont;
+                txtLog.SelectionColor = Color.FromArgb(32, 32, 32);
+                txtLog.SelectionBackColor = Color.White;
+                txtLog.SelectionLength = 0;
             }
             catch { }
         }
@@ -1033,7 +1075,6 @@ namespace H3Studio
             try { if (tailTimer != null) tailTimer.Stop(); DrainTail(); } catch { }
             SetBusy(false, estimate);
             if (tickTimer != null) tickTimer.Stop();
-            SetBrandVisible(true);
             bool canceled = cancelFlag;
             proc = null; procPid = -1; cancelFlag = false;
 
@@ -1073,7 +1114,7 @@ namespace H3Studio
                 try
                 {
                     string body = "mode=" + j.Mode + " rc=" + rc + " secs=" + Math.Round(secs, 1) +
-                        " out=" + j.Output + " result=" + result + "\r\n----- log -----\r\n" + txtLog.Text;
+                        " out=" + j.Output + " result=" + result + "\r\n----- log -----\r\n" + runLogBuf.ToString();
                     if (!string.IsNullOrEmpty(Program.AutoLogPath)) File.WriteAllText(Program.AutoLogPath, body, new UTF8Encoding(false));
                 }
                 catch { }
@@ -1085,6 +1126,9 @@ namespace H3Studio
             Core.AppendHistory("mode=" + j.Mode + " rc=" + rc + " secs=" + Math.Round(secs, 1) +
                 " size=" + j.Width + "x" + j.Height + " frames=" + j.Frames + " steps=" + j.Steps +
                 " out=" + j.Output + " result=" + result);
+
+            // 跑完回到空闲态：日志框恢复品牌名片（本次日志已存 data\run-*.log）
+            ShowAdCard();
         }
 
         static string FmtSecs(double s)
@@ -1139,107 +1183,156 @@ namespace H3Studio
             try { Process.Start("explorer.exe", "\"" + dir + "\""); } catch { }
         }
 
-        Panel BuildBrandPanel()
+        // ---------------- 日志框里的品牌名片 ----------------
+
+        static string QrPictureRtf()
         {
-            Panel pan = new Panel();
-            pan.BackColor = Color.White;
-            pan.BorderStyle = BorderStyle.FixedSingle;
-            pan.Name = "brand";
-            pan.AutoScroll = false;
-
-            Label title = new Label();
-            title.Text = "Ai工具和资料学习分享：";
-            title.Font = new Font("Microsoft YaHei UI", 7.5f, FontStyle.Bold);
-            title.ForeColor = Color.FromArgb(40, 60, 70);
-            title.SetBounds(6, 4, 200, 16);
-            pan.Controls.Add(title);
-
-            string[][] rows = new string[][]
-            {
-                new string[] { "油管频道", "https://youtu.be/p0uEXwDDAeI" },
-                new string[] { "主站B站", "https://space.bilibili.com/2083795366" },
-                new string[] { "电报Telegram", "https://t.me/xiaozcomfyui" },
-                new string[] { "X推特", "https://x.com/dashengai_comfy" },
-            };
-            int y = 18;
-            foreach (string[] r in rows)
-            {
-                LinkLabel ll = new LinkLabel();
-                ll.Text = r[0];
-                ll.Font = new Font("Microsoft YaHei UI", 7f);
-                ll.LinkBehavior = LinkBehavior.HoverUnderline;
-                ll.SetBounds(6, y, 190, 14);
-                string url = r[1];
-                ll.LinkClicked += delegate
-                {
-                    try { Process.Start(url); } catch { }
-                };
-                pan.Controls.Add(ll);
-                y += 12;
-            }
-            string[] plain = new string[]
-            {
-                "微信公众号：大时代Ai",
-                "QQ学习群：1051067251",
-                "商务微信：qrock168"
-            };
-            foreach (string s in plain)
-            {
-                Label l = new Label();
-                l.Text = s;
-                l.Font = new Font("Microsoft YaHei UI", 7f);
-                l.ForeColor = Color.FromArgb(50, 60, 70);
-                l.SetBounds(6, y, 200, 14);
-                pan.Controls.Add(l);
-                y += 12;
-            }
-
-            PictureBox qr = new PictureBox();
-            qr.SetBounds(202, 16, 66, 66);
-            qr.SizeMode = PictureBoxSizeMode.Zoom;
             try
             {
-                System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
-                using (Stream s = asm.GetManifestResourceStream("brand_qr.png"))
+                Bitmap src = null;
+                try
                 {
-                    if (s != null) qr.Image = Image.FromStream(s);
+                    System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
+                    using (Stream s = asm.GetManifestResourceStream("brand_qr.png"))
+                        if (s != null) src = new Bitmap(s);
+                }
+                catch { }
+                if (src == null)
+                {
+                    try
+                    {
+                        string fp = Path.Combine(AppInfo.AppDir, "brand_qr.png");
+                        if (File.Exists(fp)) src = new Bitmap(fp);
+                    }
+                    catch { }
+                }
+                if (src == null) return "";
+                using (src)
+                {
+                    const int px = 60;
+                    using (Bitmap b = new Bitmap(px, px, PixelFormat.Format24bppRgb))
+                    {
+                        using (Graphics g = Graphics.FromImage(b))
+                        {
+                            g.Clear(Color.White);
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.DrawImage(src, 0, 0, px, px);
+                        }
+                        byte[] dib = ToDib(b);
+                        StringBuilder hex = new StringBuilder(dib.Length * 2);
+                        foreach (byte v in dib) hex.Append(v.ToString("x2"));
+                        return "{\\pict\\dibitmap0\\picw" + px + "\\pich" + px +
+                               "\\picwgoal900\\pichgoal900 " + hex + "}";
+                    }
+                }
+            }
+            catch { return ""; }
+        }
+
+        // 24bpp 设备无关位图（RTF \dibitmap0 用）：40 字节头 + 自底向上的像素行
+        static byte[] ToDib(Bitmap b)
+        {
+            int w = b.Width, h = b.Height;
+            int stride = (w * 3 + 3) / 4 * 4;
+            byte[] outBuf = new byte[40 + stride * h];
+            WriteI32(outBuf, 0, 40);
+            WriteI32(outBuf, 4, w);
+            WriteI32(outBuf, 8, h);
+            WriteI16(outBuf, 12, 1);
+            WriteI16(outBuf, 14, 24);
+            WriteI32(outBuf, 20, stride * h);
+            WriteI32(outBuf, 24, 2835);
+            WriteI32(outBuf, 28, 2835);
+            BitmapData bd = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                for (int y = 0; y < h; y++)
+                {
+                    IntPtr row = new IntPtr(bd.Scan0.ToInt64() + (long)bd.Stride * (h - 1 - y));
+                    Marshal.Copy(row, outBuf, 40 + y * stride, w * 3);
+                }
+            }
+            finally { b.UnlockBits(bd); }
+            return outBuf;
+        }
+
+        static void WriteI32(byte[] b, int o, int v)
+        {
+            b[o] = (byte)v; b[o + 1] = (byte)(v >> 8); b[o + 2] = (byte)(v >> 16); b[o + 3] = (byte)(v >> 24);
+        }
+
+        static void WriteI16(byte[] b, int o, int v)
+        {
+            b[o] = (byte)v; b[o + 1] = (byte)(v >> 8);
+        }
+
+        // 名片直接写进日志框：文字可复制，URL 蓝字下划线、可点开
+        string BuildAdRtf()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append(@"{\rtf1\ansi\ansicpg936\deff0");
+            sb.Append(@"{\fonttbl{\f0\fnil\fcharset134 Microsoft YaHei UI;}}");
+            sb.Append(@"{\colortbl;\red38\green52\blue60;\red0\green90\blue186;\red176\green32\blue32;\red110\green120\blue120;}");
+            sb.Append(@"\viewkind4\uc1\pard\f0\fs18 ");
+            sb.Append(QrPictureRtf());
+            sb.Append(@"\b\fs20 大圣Ai学习基地\b0\fs18\cf1  · 大圣Ai自习室\cf0\par ");
+            AddAdLinkLine(sb, "大圣Ai-BLOG：", "https://dashengai.pages.dev/");
+            AddAdLinkLine(sb, "油管频道：", "https://youtu.be/p0uEXwDDAeI");
+            AddAdLinkLine(sb, "UP主B站：", "https://space.bilibili.com/2083795366");
+            AddAdLinkLine(sb, "电报Telegram：", "https://t.me/xiaozcomfyui");
+            AddAdLinkLine(sb, "X推特：", "https://x.com/dashengai_comfy");
+            sb.Append(@"\pard\f0\fs17\sl-220\slmult0\cf1 公众号：大时代Ai　QQ学习群：1051067251\cf0\par ");
+            AddAdLinkLine(sb, "更多工作流：", "https://docs.qq.com/doc/p/425ff71f35534e92d83b857d6a2b576f147a3215");
+            sb.Append(@"\pard\f0\fs17\sl-220\slmult0\cf3 扫码加好友 / 进群 · 商务微信：qrock168　（开始生成后这里显示实时日志）\cf0\par }");
+            return sb.ToString();
+        }
+
+        static void AddAdLinkLine(StringBuilder sb, string label, string url)
+        {
+            sb.Append(@"\pard\f0\fs17\sl-220\slmult0\cf1 ");
+            sb.Append(RtfText(label));
+            sb.Append(@"{\cf2\ul ").Append(RtfText(url)).Append(@"}\ul0\cf0\par ");
+        }
+
+        static string RtfText(string s)
+        {
+            if (s == null) return "";
+            return s.Replace("\\", "\\\\").Replace("{", "\\{").Replace("}", "\\}")
+                    .Replace("\r", "").Replace("\n", " ");
+        }
+
+        void ShowAdCard()
+        {
+            showingAd = true;
+            try
+            {
+                txtLog.Rtf = BuildAdRtf();
+                txtLog.Select(0, 0);
+                txtLog.ScrollToCaret();
+            }
+            catch
+            {
+                try { txtLog.Text = "大圣Ai自习室　https://dashengai.pages.dev/"; } catch { }
+            }
+        }
+
+        static readonly Regex AdUrlRx = new Regex(@"https?://[^\s\u4e00-\u9fff]+", RegexOptions.Compiled);
+
+        string UrlAt(Point p)
+        {
+            try
+            {
+                int idx = txtLog.GetCharIndexFromPosition(p);
+                string text = txtLog.Text;
+                if (idx < 0 || idx >= text.Length) return null;
+                foreach (Match m in AdUrlRx.Matches(text))
+                {
+                    if (idx >= m.Index && idx < m.Index + m.Length)
+                        return m.Value.TrimEnd('.', ',', ')', ';', '。', '，');
                 }
             }
             catch { }
-            if (qr.Image == null)
-            {
-                try
-                {
-                    string fp = Path.Combine(AppInfo.AppDir, "brand_qr.png");
-                    if (File.Exists(fp)) qr.Image = Image.FromFile(fp);
-                }
-                catch { }
-            }
-            pan.Controls.Add(qr);
-
-            Label brand = new Label();
-            brand.Text = "大圣Ai自习室";
-            brand.Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
-            brand.ForeColor = Color.FromArgb(176, 32, 32);
-            brand.SetBounds(6, 116, 200, 24);
-            pan.Controls.Add(brand);
-
-            Label hint = new Label();
-            hint.Text = "扫码加好友 / 进群 · 更多工作流";
-            hint.Font = new Font("Microsoft YaHei UI", 7f);
-            hint.ForeColor = Color.Gray;
-            hint.SetBounds(6, 140, 240, 16);
-            pan.Controls.Add(hint);
-
-            return pan;
-        }
-
-        void SetBrandVisible(bool visible)
-        {
-            if (brandPanel == null || txtLog == null) return;
-            brandPanel.Visible = visible;
-            if (visible) txtLog.SetBounds(296, 702, 712, 186);
-            else txtLog.SetBounds(12, 702, 996, 186);
+            return null;
         }
 
         void OpenModelDownload()
