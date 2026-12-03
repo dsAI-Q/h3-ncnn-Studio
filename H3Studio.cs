@@ -13,14 +13,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · h3-ncnn-Studio")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.2.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.5.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.6.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.6.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.2.5";
+        public const string Version = "0.2.6";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -170,6 +170,25 @@ namespace H3Studio
             if (!string.IsNullOrEmpty(j.Extra)) a.Add(j.Extra);
             a.Add("-o"); a.Add(Quote(string.IsNullOrEmpty(j.EncodePath) ? j.Output : j.EncodePath));
             return string.Join(" ", a.ToArray());
+        }
+
+        // 输出根目录：默认 E:\h3-ncnn-vulkan\output；建不出来就退到程序目录\output
+        public static string SafeOutputRoot()
+        {
+            try
+            {
+                Directory.CreateDirectory(AppInfo.DefaultOutputRoot);
+                return AppInfo.DefaultOutputRoot;
+            }
+            catch { }
+            try
+            {
+                string d = Path.Combine(AppInfo.AppDir, "output");
+                Directory.CreateDirectory(d);
+                return d;
+            }
+            catch { }
+            return Path.GetTempPath();
         }
 
         // ffmpeg：先查 PATH，再查几个常见位置（ComfyUI 自带 / 便携包）
