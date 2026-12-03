@@ -404,6 +404,7 @@ namespace H3Studio
 
             g.Controls.Add(MkLabel("显卡序号", 652, 24));
             numDevice = MkNum(722, 22, 70, -1, 15, 1, -1); g.Controls.Add(numDevice);
+            numDevice.ValueChanged += delegate { RefreshDeviceHint(); };
             Label devHint = MkLabel("（-1=自动）", 796, 24); devHint.ForeColor = Color.Gray; g.Controls.Add(devHint);
 
             g.Controls.Add(MkLabel("KV 缓存 MiB", 12, 62));
@@ -836,6 +837,16 @@ namespace H3Studio
         }
 
         // ---------------- 任务 ----------------
+        // 多显卡机器：0 通常是独显，1 往往是核显；核显跑 h3 会崩
+        void RefreshDeviceHint()
+        {
+            if (numDevice == null || lblStatus == null) return;
+            int d = (int)numDevice.Value;
+            if (d <= 0) return;
+            lblStatus.Text = "显卡序号 " + d + "：0 号通常是独显；核显（AMD/Intel）跑 h3 容易崩，建议改 0";
+            lblStatus.ForeColor = Color.FromArgb(120, 80, 20);
+        }
+
         // 把宽高对齐到 32 的倍数，变了就在状态栏说一声
         void SnapResolution()
         {
@@ -1360,6 +1371,12 @@ namespace H3Studio
                 string tip = Core.SuggestFor(lastTail);
                 string hint = CrashHint(rc);
                 if (hint != null) tip = (tip == null ? "" : tip + "　") + hint;
+                // 崩溃且选的是 AMD 核显：直接点名
+                if (rc != 0 && Core.LogSelectsAmd(runLogPath, j.Device))
+                {
+                    tip = (tip == null ? "" : tip + "　") +
+                          "你用的是 " + j.Device + " 号 AMD 核显，h3 在核显上跑 bf16 会崩；把「显卡序号」改成 0（独显）再试";
+                }
                 lblStatus.Text = result + (tip != null ? "　" + tip : "") + "　（日志已保留）";
                 lblStatus.ForeColor = Color.Firebrick;
                 Append("=== " + result + (tip != null ? "　" + tip : ""));
@@ -1390,7 +1407,7 @@ namespace H3Studio
         // Windows 常见崩溃码翻成人话
         static string CrashHint(int rc)
         {
-            if (rc == -1073740791) return "h3 进程崩溃 0xC0000409：多为显卡序号/显存预算不匹配、驱动问题，或 LoRA 与当前后端不兼容";
+            if (rc == -1073740791) return "h3 进程崩溃 0xC0000409：多为显卡序号/显存预算不匹配、驱动问题，或 LoRA 与当前后端不兼容；核显（AMD/Intel）上跑基本必崩，用 0 号独显";
             if (rc == -1073741819) return "h3 进程崩溃 0xC0000005（访问冲突）：多为驱动/显存问题";
             if (rc == -1073741515) return "缺少运行库 DLL（0xC0000135）";
             if (rc == -1073741571) return "h3 爆栈（0xC00000FD）";
