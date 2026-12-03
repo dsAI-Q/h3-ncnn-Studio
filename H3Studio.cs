@@ -13,14 +13,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · H3 本地生成器")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.2.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.2.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.2.1";
+        public const string Version = "0.2.2";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -57,6 +57,8 @@ namespace H3Studio
         public string Bake = "";
         public bool Estimate = false;
         public string Format = "webm";
+        public bool Mp4 = false;          // 生成 .webm 后用 ffmpeg 转 .mp4
+        public string EncodePath = "";    // mp4 模式下 h3 实际写出的临时 webm
 
         public List<string> Images = new List<string>();
         public string LastImage = "";
@@ -166,8 +168,33 @@ namespace H3Studio
             }
             if (j.Estimate) a.Add("--estimate-memory");
             if (!string.IsNullOrEmpty(j.Extra)) a.Add(j.Extra);
-            a.Add("-o"); a.Add(Quote(j.Output));
+            a.Add("-o"); a.Add(Quote(string.IsNullOrEmpty(j.EncodePath) ? j.Output : j.EncodePath));
             return string.Join(" ", a.ToArray());
+        }
+
+        // ffmpeg：先查 PATH，再查几个常见位置（ComfyUI 自带 / 便携包）
+        public static string FindFfmpeg()
+        {
+            try
+            {
+                string path = Environment.GetEnvironmentVariable("PATH") ?? "";
+                foreach (string d in path.Split(';'))
+                {
+                    if (d.Trim().Length == 0) continue;
+                    string exe = Path.Combine(d.Trim(), "ffmpeg.exe");
+                    if (File.Exists(exe)) return exe;
+                }
+            }
+            catch { }
+            string[] guesses = new string[]
+            {
+                @"D:\ProgramData\ffmpeg-9.0.1-full_build\bin\ffmpeg.exe",
+                @"C:\ffmpeg\bin\ffmpeg.exe",
+                @"E:\ComfyUI\Comfyui-xiaozhuAI\python\ffmpeg.exe",
+                Path.Combine(AppInfo.AppDir, "ffmpeg.exe")
+            };
+            foreach (string g in guesses) if (File.Exists(g)) return g;
+            return null;
         }
 
         public static List<int> ResolveSegFrames(H3Job j)
