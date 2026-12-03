@@ -906,7 +906,7 @@ namespace H3Studio
                 MessageBox.Show(this, "找不到 h3-ncnn-vulkan.exe，请先在右上角选择程序。", "提示");
                 return;
             }
-            if (Core.CountH3Processes() > 0)
+            if (Core.CountH3Processes(txtExe.Text.Trim()) > 0)
             {
                 if (AutoFail("检测到 h3-ncnn-vulkan 正在别处运行，等它结束再开始。")) return;
                 lblStatus.Text = "检测到 h3-ncnn-vulkan 正在别处运行，等它结束再开始（避免两个进程抢显存）。";
