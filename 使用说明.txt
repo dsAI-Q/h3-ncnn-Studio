@@ -1,4 +1,4 @@
-大圣Ai · H3 本地生成器　v0.2.2
+大圣Ai · h3-ncnn-Studio　v0.2.3
 ==================================
 
 把 h3-ncnn-vulkan（MiniMax-H3 的 ncnn/Vulkan 版）的命令行封装成桌面工具，
@@ -6,7 +6,7 @@
 
 一、用法
 --------
-1. 双击 H3Studio.exe（首次运行 SmartScreen 提示时点「更多信息 → 仍要运行」）。
+1. 双击 h3-ncnn-Studio.exe（首次运行 SmartScreen 提示时点「更多信息 → 仍要运行」）。
 2. 右上角「程序」应指向 E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe（换机就点「选择」重选）。
    下面一行会显示模型目录检查结果，应当是「模型目录 6/6 子目录（完整）」。
 3. 选页签：
@@ -45,7 +45,7 @@
 --------------
 - 输出默认在 E:\h3-ncnn-vulkan\output\年月日_时分\，文件名 h3_模式_时间.webm
 - 设置保存在程序目录 data\settings.json；历史记录在 data\history.jsonl
-- 命令行：H3Studio.exe --selftest（自检）、--shot [路径]（截图）、--help
+- 命令行：h3-ncnn-Studio.exe --selftest（自检）、--shot [路径]（截图）、--help
 
 五、常见问题
 ------------
@@ -86,8 +86,13 @@
 注意：魔塔仓库里 LICENSE、config.json 的「大小」是 0/241 这类元数据值，
 和实际文件不一致，属仓库元数据问题，不影响下载。
 
-十、v0.2.2 改了什么
--------------------
+十、版本变化
+-------------
+v0.2.3
+- 改名 h3-ncnn-Studio：exe 文件名、窗口标题、任务栏、网络 User-Agent 全换，
+  和 10 月那套 H3 Studio Open（Electron + ComfyUI）区分开；功能没变。
+
+v0.2.2
 - 名片改版：删掉原来左边那张二维码，改成右侧并排两张（左＝QQ 群，右＝ComfyUI 招生），
   左边照旧是联系方式与可点链接；开始生成时日志照样整块覆盖，跑完恢复。
 - exe 和窗口图标换成「LocModel 模型下载器」同款猴子图标。
