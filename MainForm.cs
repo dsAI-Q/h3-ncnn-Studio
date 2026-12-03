@@ -1,0 +1,1350 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace H3Studio
+{
+    class MainForm : Form
+    {
+        // 头部
+        TextBox txtExe;
+        Button btnPickExe;
+        Label lblExeState;
+
+        // 三个页签
+        TabControl tabs;
+        TabPage tabT2, tabFL, tabRef;
+
+        TextBox txtPromptT2, txtPromptFL, txtPromptRef;
+        bool syncingPrompt;
+
+        ListBox lstKeys, lstRefs;
+        Button btnKeyAdd, btnKeyUp, btnKeyDown, btnKeyDel;
+        TextBox txtSegFrames, txtSegPrompts, txtLastImage;
+        Button btnPickLast;
+        TextBox txtRefVideo, txtRefAudio;
+        Button btnPickRefVideo, btnPickRefAudio;
+        NumericUpDown numRefShort, numRefVidShort;
+
+        // 高级参数
+        NumericUpDown numW, numH, numFrames, numSteps, numSeed, numDevice;
+        NumericUpDown numKv, numRam, numVram;
+        ComboBox cboRough, cboBake, cboFormat;
+        TextBox txtModelDir, txtExtra, txtLora, txtTmp;
+        Button btnPickModel, btnLora, btnLoraClear;
+
+        // 底部
+        TextBox txtOutput;
+        Button btnPickOutput, btnStart, btnCancel, btnEstimate, btnCopyCmd, btnHelp, btnOpenOut;
+        Label lblStatus;
+        ProgressBar bar;
+        TextBox txtLog;
+
+        // 运行态
+        Process proc;
+        int procPid = -1;
+        volatile bool cancelFlag;
+        DateTime startedAt;
+        string lastTail = "";
+        string runLogPath;
+        long runLogOffset;
+        StringBuilder runLogBuf = new StringBuilder();
+        System.Windows.Forms.Timer tailTimer;
+        int lastPercent = -1;
+        System.Windows.Forms.Timer tickTimer;
+
+        public MainForm()
+        {
+            Text = "大圣Ai · H3 本地生成器 " + AppInfo.Version;
+            ClientSize = new Size(1020, 900);
+            MinimumSize = new Size(1020, 900);
+            StartPosition = FormStartPosition.CenterScreen;
+            Font = new Font("Microsoft YaHei UI", 9f);
+            BackColor = Color.FromArgb(246, 249, 249);
+            AllowDrop = true;
+
+            BuildHeader();
+            BuildTabs();
+            BuildAdvanced();
+            BuildBottom();
+            LoadConfig();
+            RefreshExeState();
+            if (Program.AutoMode) ApplyRunOptions();
+            tickTimer = new System.Windows.Forms.Timer();
+            tickTimer.Interval = 1000;
+            tickTimer.Tick += delegate
+            {
+                if (proc == null || proc.HasExited) { tickTimer.Stop(); return; }
+                double s = (DateTime.Now - startedAt).TotalSeconds;
+                if (lastPercent < 0)
+                    lblStatus.Text = "运行中 " + FmtSecs(s) + "（加载权重 / 显存规划阶段）";
+            };
+            Append("欢迎使用 H3 本地生成器。把 h3-ncnn-vulkan 的全部参数做成了界面，命令行仍可在「复制命令行」里看到。");
+            Append("首次使用：确认程序路径与模型目录正确，选页签、填提示词、点「开始生成」。");
+        }
+
+        void BuildHeader()
+        {
+            Panel head = new Panel();
+            head.SetBounds(0, 0, 1020, 62);
+            head.BackColor = Color.FromArgb(12, 74, 78);
+            Controls.Add(head);
+
+            Label title = new Label();
+            title.Text = "大圣Ai · H3 本地生成器";
+            title.ForeColor = Color.White;
+            title.Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
+            title.SetBounds(14, 6, 520, 30);
+            head.Controls.Add(title);
+
+            Label sub = new Label();
+            sub.Text = "h3-ncnn-vulkan　文生 / 首尾帧 / 多模态参考";
+            sub.ForeColor = Color.FromArgb(178, 226, 226);
+            sub.SetBounds(14, 36, 460, 20);
+            head.Controls.Add(sub);
+
+            Label l = new Label();
+            l.Text = "程序";
+            l.ForeColor = Color.FromArgb(200, 235, 235);
+            l.SetBounds(520, 8, 40, 20);
+            head.Controls.Add(l);
+
+            txtExe = new TextBox();
+            txtExe.SetBounds(560, 5, 330, 24);
+            txtExe.Text = AppInfo.DefaultH3Exe;
+            txtExe.TextChanged += delegate { RefreshExeState(); };
+            head.Controls.Add(txtExe);
+
+            btnPickExe = new Button();
+            btnPickExe.Text = "选择";
+            btnPickExe.SetBounds(896, 4, 56, 25);
+            btnPickExe.Click += delegate { PickExe(); };
+            head.Controls.Add(btnPickExe);
+
+            lblExeState = new Label();
+            lblExeState.SetBounds(520, 34, 480, 20);
+            lblExeState.Text = "检查中…";
+            lblExeState.ForeColor = Color.FromArgb(255, 226, 150);
+            head.Controls.Add(lblExeState);
+        }
+
+        void BuildTabs()
+        {
+            tabs = new TabControl();
+            tabs.SetBounds(12, 70, 996, 312);
+            tabs.SelectedIndexChanged += delegate { SyncPrompt(); };
+            Controls.Add(tabs);
+
+            // ---------- T2VA ----------
+            tabT2 = new TabPage("文生视频 T2VA");
+            tabT2.BackColor = Color.White;
+            tabs.TabPages.Add(tabT2);
+            Label l1 = new Label();
+            l1.Text = "提示词（英文效果更稳，中文也能用）";
+            l1.SetBounds(12, 10, 500, 20);
+            tabT2.Controls.Add(l1);
+            txtPromptT2 = MakePrompt();
+            txtPromptT2.Name = "prompt";
+            txtPromptT2.SetBounds(12, 32, 960, 190);
+            tabT2.Controls.Add(txtPromptT2);
+            Label hint = new Label();
+            hint.ForeColor = Color.FromArgb(110, 120, 120);
+            hint.Text = "分辨率、帧数、步数、种子在下方「生成参数」里设置；建议先用 384×256 / 56 帧试跑。";
+            hint.SetBounds(12, 230, 900, 20);
+            tabT2.Controls.Add(hint);
+
+            // ---------- FL2VA ----------
+            tabFL = new TabPage("首尾帧 FL2VA");
+            tabFL.BackColor = Color.White;
+            tabs.TabPages.Add(tabFL);
+
+            Label l2 = new Label();
+            l2.Text = "共享提示词（每段提示词留空时用这条）";
+            l2.SetBounds(12, 8, 500, 20);
+            tabFL.Controls.Add(l2);
+            txtPromptFL = MakePrompt();
+            txtPromptFL.SetBounds(12, 28, 960, 62);
+            tabFL.Controls.Add(txtPromptFL);
+
+            Label l3 = new Label();
+            l3.Text = "关键帧（按顺序；2 张＝首尾，多张＝中间关键帧）";
+            l3.SetBounds(12, 96, 520, 20);
+            tabFL.Controls.Add(l3);
+
+            lstKeys = new ListBox();
+            lstKeys.SetBounds(12, 116, 400, 130);
+            lstKeys.HorizontalScrollbar = true;
+            lstKeys.AllowDrop = true;
+            lstKeys.DragEnter += delegate(object s, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+            lstKeys.DragDrop += delegate(object s, DragEventArgs e) { AddFiles(lstKeys, e.Data); };
+            tabFL.Controls.Add(lstKeys);
+
+            btnKeyAdd = new Button(); btnKeyAdd.Text = "添加…"; btnKeyAdd.SetBounds(420, 116, 84, 26);
+            btnKeyAdd.Click += delegate { AddKeys(); };
+            tabFL.Controls.Add(btnKeyAdd);
+            btnKeyUp = new Button(); btnKeyUp.Text = "上移"; btnKeyUp.SetBounds(420, 146, 84, 26);
+            btnKeyUp.Click += delegate { MoveItem(lstKeys, -1); };
+            tabFL.Controls.Add(btnKeyUp);
+            btnKeyDown = new Button(); btnKeyDown.Text = "下移"; btnKeyDown.SetBounds(420, 176, 84, 26);
+            btnKeyDown.Click += delegate { MoveItem(lstKeys, 1); };
+            tabFL.Controls.Add(btnKeyDown);
+            btnKeyDel = new Button(); btnKeyDel.Text = "删除"; btnKeyDel.SetBounds(420, 206, 84, 26);
+            btnKeyDel.Click += delegate { RemoveItem(lstKeys); };
+            tabFL.Controls.Add(btnKeyDel);
+
+            Label l4 = new Label();
+            l4.Text = "每段帧数（段数＝关键帧数-1，逗号分隔；留空＝全部用「帧数」）";
+            l4.SetBounds(516, 96, 460, 20);
+            tabFL.Controls.Add(l4);
+            txtSegFrames = new TextBox();
+            txtSegFrames.SetBounds(516, 116, 456, 24);
+            tabFL.Controls.Add(txtSegFrames);
+
+            Label l5 = new Label();
+            l5.Text = "每段提示词（每行一段；行留空＝用共享提示词）";
+            l5.SetBounds(516, 146, 460, 20);
+            tabFL.Controls.Add(l5);
+            txtSegPrompts = new TextBox();
+            txtSegPrompts.Multiline = true;
+            txtSegPrompts.ScrollBars = ScrollBars.Vertical;
+            txtSegPrompts.SetBounds(516, 166, 456, 56);
+            tabFL.Controls.Add(txtSegPrompts);
+
+            Label l6 = new Label();
+            l6.Text = "末尾帧（可选，--last-image）";
+            l6.SetBounds(12, 254, 220, 20);
+            tabFL.Controls.Add(l6);
+            txtLastImage = new TextBox();
+            txtLastImage.SetBounds(232, 252, 620, 24);
+            txtLastImage.AllowDrop = true;
+            txtLastImage.DragEnter += delegate(object s, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+            txtLastImage.DragDrop += delegate(object s, DragEventArgs e) { SetFromDrop(txtLastImage, e.Data); };
+            tabFL.Controls.Add(txtLastImage);
+            btnPickLast = new Button(); btnPickLast.Text = "选择…"; btnPickLast.SetBounds(858, 251, 84, 26);
+            btnPickLast.Click += delegate { SetFromDialog(txtLastImage, "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp"); };
+            tabFL.Controls.Add(btnPickLast);
+
+            // ---------- Ref2VA ----------
+            tabRef = new TabPage("多模态参考 Ref2VA");
+            tabRef.BackColor = Color.White;
+            tabs.TabPages.Add(tabRef);
+
+            Label r1 = new Label();
+            r1.Text = "提示词（用 <Picture 1>、<Audio 1> 指代参考素材）";
+            r1.SetBounds(12, 8, 600, 20);
+            tabRef.Controls.Add(r1);
+            txtPromptRef = MakePrompt();
+            txtPromptRef.SetBounds(12, 28, 960, 84);
+            tabRef.Controls.Add(txtPromptRef);
+
+            Label r2 = new Label();
+            r2.Text = "参考图（可多张）";
+            r2.SetBounds(12, 118, 300, 20);
+            tabRef.Controls.Add(r2);
+            lstRefs = new ListBox();
+            lstRefs.SetBounds(12, 138, 400, 96);
+            lstRefs.HorizontalScrollbar = true;
+            lstRefs.AllowDrop = true;
+            lstRefs.DragEnter += delegate(object s, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+            lstRefs.DragDrop += delegate(object s, DragEventArgs e) { AddFiles(lstRefs, e.Data); };
+            tabRef.Controls.Add(lstRefs);
+            Button refAdd = new Button(); refAdd.Text = "添加…"; refAdd.SetBounds(420, 138, 84, 26);
+            refAdd.Click += delegate { AddTo(lstRefs, "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp"); };
+            tabRef.Controls.Add(refAdd);
+            Button refDel = new Button(); refDel.Text = "删除"; refDel.SetBounds(420, 168, 84, 26);
+            refDel.Click += delegate { RemoveItem(lstRefs); };
+            tabRef.Controls.Add(refDel);
+
+            Label r3 = new Label();
+            r3.Text = "参考视频（WebM/MKV，含音轨，可选）";
+            r3.SetBounds(516, 118, 460, 20);
+            tabRef.Controls.Add(r3);
+            txtRefVideo = new TextBox();
+            txtRefVideo.SetBounds(516, 138, 360, 24);
+            txtRefVideo.AllowDrop = true;
+            txtRefVideo.DragEnter += delegate(object s, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+            txtRefVideo.DragDrop += delegate(object s, DragEventArgs e) { SetFromDrop(txtRefVideo, e.Data); };
+            tabRef.Controls.Add(txtRefVideo);
+            btnPickRefVideo = new Button(); btnPickRefVideo.Text = "选择…"; btnPickRefVideo.SetBounds(882, 137, 90, 26);
+            btnPickRefVideo.Click += delegate { SetFromDialog(txtRefVideo, "视频|*.webm;*.mkv;*.mp4"); };
+            tabRef.Controls.Add(btnPickRefVideo);
+
+            Label r4 = new Label();
+            r4.Text = "参考音频（WAV 或 WebM/MKV，可选）";
+            r4.SetBounds(516, 168, 460, 20);
+            tabRef.Controls.Add(r4);
+            txtRefAudio = new TextBox();
+            txtRefAudio.SetBounds(516, 188, 360, 24);
+            txtRefAudio.AllowDrop = true;
+            txtRefAudio.DragEnter += delegate(object s, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+            txtRefAudio.DragDrop += delegate(object s, DragEventArgs e) { SetFromDrop(txtRefAudio, e.Data); };
+            tabRef.Controls.Add(txtRefAudio);
+            btnPickRefAudio = new Button(); btnPickRefAudio.Text = "选择…"; btnPickRefAudio.SetBounds(882, 187, 90, 26);
+            btnPickRefAudio.Click += delegate { SetFromDialog(txtRefAudio, "音频或视频|*.wav;*.webm;*.mkv;*.mp3;*.flac"); };
+            tabRef.Controls.Add(btnPickRefAudio);
+
+            Label r5 = new Label();
+            r5.Text = "图像短边";
+            r5.SetBounds(516, 222, 60, 20);
+            tabRef.Controls.Add(r5);
+            numRefShort = new NumericUpDown();
+            numRefShort.SetBounds(578, 220, 84, 24);
+            numRefShort.Minimum = 128; numRefShort.Maximum = 4096; numRefShort.Increment = 32; numRefShort.Value = 512;
+            tabRef.Controls.Add(numRefShort);
+
+            Label r6 = new Label();
+            r6.Text = "视频短边";
+            r6.SetBounds(676, 222, 60, 20);
+            tabRef.Controls.Add(r6);
+            numRefVidShort = new NumericUpDown();
+            numRefVidShort.SetBounds(738, 220, 84, 24);
+            numRefVidShort.Minimum = 128; numRefVidShort.Maximum = 2048; numRefVidShort.Increment = 32; numRefVidShort.Value = 768;
+            tabRef.Controls.Add(numRefVidShort);
+
+            Label r7 = new Label();
+            r7.ForeColor = Color.FromArgb(110, 120, 120);
+            r7.Text = "参考图/视频越大越慢；先用 512 / 768 试。";
+            r7.SetBounds(12, 240, 480, 20);
+            tabRef.Controls.Add(r7);
+        }
+
+        TextBox MakePrompt()
+        {
+            TextBox t = new TextBox();
+            t.Multiline = true;
+            t.ScrollBars = ScrollBars.Vertical;
+            t.AcceptsReturn = true;
+            t.TextChanged += delegate(object s, EventArgs e) { SyncPromptFrom((TextBox)s); };
+            return t;
+        }
+
+        void SyncPromptFrom(TextBox src)
+        {
+            if (syncingPrompt) return;
+            syncingPrompt = true;
+            try
+            {
+                if (src != txtPromptT2) txtPromptT2.Text = src.Text;
+                if (src != txtPromptFL) txtPromptFL.Text = src.Text;
+                if (src != txtPromptRef) txtPromptRef.Text = src.Text;
+            }
+            finally { syncingPrompt = false; }
+        }
+
+        void SyncPrompt()
+        {
+            if (syncingPrompt) return;
+            string p = txtPromptT2.Text;
+            if (tabs.SelectedTab == tabFL && txtPromptFL.Text != p) p = txtPromptFL.Text;
+            if (tabs.SelectedTab == tabRef && txtPromptRef.Text != p) p = txtPromptRef.Text;
+            syncingPrompt = true;
+            try
+            {
+                txtPromptT2.Text = p;
+                txtPromptFL.Text = p;
+                txtPromptRef.Text = p;
+            }
+            finally { syncingPrompt = false; }
+        }
+
+        string CurrentPrompt()
+        {
+            if (tabs.SelectedTab == tabFL) return txtPromptFL.Text;
+            if (tabs.SelectedTab == tabRef) return txtPromptRef.Text;
+            return txtPromptT2.Text;
+        }
+
+        void BuildAdvanced()
+        {
+            GroupBox g = new GroupBox();
+            g.Text = "生成参数";
+            g.SetBounds(12, 388, 996, 190);
+            Controls.Add(g);
+
+            g.Controls.Add(MkLabel("宽 × 高", 12, 24));
+            numW = MkNum(70, 22, 80, 32, 1920, 32, 384); g.Controls.Add(numW);
+            Label x = MkLabel("×", 156, 24); g.Controls.Add(x);
+            numH = MkNum(174, 22, 80, 32, 1088, 32, 256); g.Controls.Add(numH);
+
+            g.Controls.Add(MkLabel("帧数", 270, 24));
+            numFrames = MkNum(312, 22, 70, 8, 1000, 8, 56);
+            numFrames.Name = "frames"; g.Controls.Add(numFrames);
+
+            g.Controls.Add(MkLabel("步数", 396, 24));
+            numSteps = MkNum(440, 22, 64, 1, 200, 1, 50);
+            numSteps.Name = "steps"; g.Controls.Add(numSteps);
+
+            g.Controls.Add(MkLabel("种子", 518, 24));
+            numSeed = MkNum(558, 22, 80, 0, 99999999, 1, 42); g.Controls.Add(numSeed);
+
+            g.Controls.Add(MkLabel("显卡序号", 652, 24));
+            numDevice = MkNum(722, 22, 70, -1, 15, 1, -1); g.Controls.Add(numDevice);
+            Label devHint = MkLabel("（-1=自动）", 796, 24); devHint.ForeColor = Color.Gray; g.Controls.Add(devHint);
+
+            g.Controls.Add(MkLabel("KV 缓存 MiB", 12, 62));
+            numKv = MkNum(116, 60, 80, 0, 65536, 256, 6144); g.Controls.Add(numKv);
+
+            g.Controls.Add(MkLabel("RAM 预算", 210, 62));
+            numRam = MkNum(286, 60, 80, 0, 262144, 512, 0); g.Controls.Add(numRam);
+
+            g.Controls.Add(MkLabel("显存预算", 380, 62));
+            numVram = MkNum(450, 60, 90, 0, 131072, 256, 14336);
+            numVram.Name = "vram"; g.Controls.Add(numVram);
+            Label vrHint = MkLabel("16GB 卡用 14336", 548, 62);
+            vrHint.ForeColor = Color.Firebrick; g.Controls.Add(vrHint);
+
+            g.Controls.Add(MkLabel("rough", 700, 62));
+            cboRough = new ComboBox();
+            cboRough.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboRough.SetBounds(746, 60, 100, 24);
+            cboRough.Items.AddRange(new object[] { "0 精确", "1 交替文本", "2 交替全量", "3 冻结全量" });
+            cboRough.SelectedIndex = 0;
+            g.Controls.Add(cboRough);
+
+            g.Controls.Add(MkLabel("输出格式", 858, 62));
+            cboFormat = new ComboBox();
+            cboFormat.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboFormat.SetBounds(918, 60, 66, 24);
+            cboFormat.Items.AddRange(new object[] { ".webm", ".mkv" });
+            cboFormat.SelectedIndex = 0;
+            g.Controls.Add(cboFormat);
+
+            g.Controls.Add(MkLabel("模型目录", 12, 100));
+            txtModelDir = new TextBox();
+            txtModelDir.SetBounds(84, 98, 520, 24);
+            txtModelDir.Text = AppInfo.DefaultModelDir;
+            g.Controls.Add(txtModelDir);
+            btnPickModel = new Button(); btnPickModel.Text = "选择…"; btnPickModel.SetBounds(610, 97, 70, 26);
+            btnPickModel.Click += delegate { PickFolder(txtModelDir); };
+            g.Controls.Add(btnPickModel);
+
+            g.Controls.Add(MkLabel("bake", 700, 100));
+            cboBake = new ComboBox();
+            cboBake.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboBake.SetBounds(746, 98, 100, 24);
+            cboBake.Items.AddRange(new object[] { "不构建", "video", "audio", "both" });
+            cboBake.SelectedIndex = 0;
+            g.Controls.Add(cboBake);
+
+            g.Controls.Add(MkLabel("LoRA", 12, 138));
+            txtLora = new TextBox();
+            txtLora.SetBounds(84, 136, 600, 24);
+            txtLora.ReadOnly = true;
+            g.Controls.Add(txtLora);
+            btnLora = new Button(); btnLora.Text = "添加…"; btnLora.SetBounds(690, 135, 70, 26);
+            btnLora.Click += delegate { AddLora(); };
+            g.Controls.Add(btnLora);
+            btnLoraClear = new Button(); btnLoraClear.Text = "清空"; btnLoraClear.SetBounds(766, 135, 60, 26);
+            btnLoraClear.Click += delegate { txtLora.Text = ""; };
+            g.Controls.Add(btnLoraClear);
+
+            g.Controls.Add(MkLabel("额外参数", 840, 138));
+            txtExtra = new TextBox();
+            txtExtra.SetBounds(908, 136, 76, 24);
+            g.Controls.Add(txtExtra);
+
+            g.Controls.Add(MkLabel("分页目录", 12, 166));
+            txtTmp = new TextBox();
+            txtTmp.SetBounds(84, 164, 560, 24);
+            txtTmp.Name = "tmpdir";
+            g.Controls.Add(txtTmp);
+            Button btnPickTmp = new Button();
+            btnPickTmp.Text = "选择…";
+            btnPickTmp.SetBounds(650, 163, 70, 26);
+            btnPickTmp.Click += delegate { PickFolder(txtTmp); };
+            g.Controls.Add(btnPickTmp);
+            Label tmpHint = new Label();
+            tmpHint.Text = "H3_WEIGHT_TMPDIR（留空=自动用程序目录 tmp）";
+            tmpHint.ForeColor = Color.Gray;
+            tmpHint.SetBounds(726, 166, 260, 20);
+            g.Controls.Add(tmpHint);
+        }
+
+        Label MkLabel(string t, int x, int y)
+        {
+            Label l = new Label();
+            l.Text = t;
+            l.SetBounds(x, y, 110, 20);
+            return l;
+        }
+
+        NumericUpDown MkNum(int x, int y, int w, int min, int max, int step, int val)
+        {
+            NumericUpDown n = new NumericUpDown();
+            n.SetBounds(x, y, w, 24);
+            n.Minimum = min; n.Maximum = max; n.Increment = step; n.Value = val;
+            return n;
+        }
+
+        void HintLabel(Control parent, string text, int x, int y, int w)
+        {
+            Label l = new Label();
+            l.Text = text;
+            l.ForeColor = Color.Gray;
+            l.SetBounds(x, y, w, 20);
+            parent.Controls.Add(l);
+        }
+
+        void BuildBottom()
+        {
+            txtOutput = new TextBox();
+            txtOutput.Name = "output";
+            txtOutput.SetBounds(84, 590, 800, 24);
+            Controls.Add(txtOutput);
+            Label lo = new Label();
+            lo.Text = "输出文件";
+            lo.SetBounds(12, 592, 70, 20);
+            Controls.Add(lo);
+            btnPickOutput = new Button(); btnPickOutput.Text = "另存…"; btnPickOutput.SetBounds(890, 589, 76, 26);
+            btnPickOutput.Click += delegate { PickOutput(); };
+            Controls.Add(btnPickOutput);
+
+            btnStart = new Button(); btnStart.Name = "start"; btnStart.Text = "开始生成"; btnStart.SetBounds(12, 622, 110, 30);
+            btnStart.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            btnStart.Click += delegate { StartJob(false); };
+            Controls.Add(btnStart);
+
+            btnEstimate = new Button(); btnEstimate.Text = "预估显存"; btnEstimate.SetBounds(128, 622, 96, 30);
+            btnEstimate.Click += delegate { StartJob(true); };
+            Controls.Add(btnEstimate);
+
+            Button btnGpu = new Button(); btnGpu.Text = "检测显存"; btnGpu.SetBounds(630, 622, 96, 30);
+            btnGpu.Click += delegate { DetectVram(); };
+            Controls.Add(btnGpu);
+
+            btnCancel = new Button(); btnCancel.Text = "取消"; btnCancel.SetBounds(230, 622, 76, 30);
+            btnCancel.Enabled = false;
+            btnCancel.Click += delegate { CancelJob(); };
+            Controls.Add(btnCancel);
+
+            btnCopyCmd = new Button(); btnCopyCmd.Text = "复制命令行"; btnCopyCmd.SetBounds(312, 622, 100, 30);
+            btnCopyCmd.Click += delegate { CopyCommand(); };
+            Controls.Add(btnCopyCmd);
+
+            btnHelp = new Button(); btnHelp.Text = "参数说明"; btnHelp.SetBounds(418, 622, 90, 30);
+            btnHelp.Click += delegate { ShowHelp(); };
+            Controls.Add(btnHelp);
+
+            btnOpenOut = new Button(); btnOpenOut.Text = "打开输出目录"; btnOpenOut.SetBounds(514, 622, 110, 30);
+            btnOpenOut.Click += delegate { OpenOutputDir(); };
+            Controls.Add(btnOpenOut);
+
+            lblStatus = new Label();
+            lblStatus.Name = "status";
+            lblStatus.SetBounds(12, 660, 996, 20);
+            lblStatus.Text = "就绪";
+            lblStatus.ForeColor = Color.FromArgb(20, 90, 160);
+            Controls.Add(lblStatus);
+
+            bar = new ProgressBar();
+            bar.SetBounds(12, 682, 996, 14);
+            bar.Minimum = 0; bar.Maximum = 100;
+            Controls.Add(bar);
+
+            txtLog = new TextBox();
+            txtLog.Name = "log";
+            txtLog.SetBounds(12, 702, 996, 186);
+            txtLog.Multiline = true;
+            txtLog.ReadOnly = true;
+            txtLog.ScrollBars = ScrollBars.Vertical;
+            txtLog.BackColor = Color.White;
+            txtLog.Font = new Font("Consolas", 8.5f);
+            Controls.Add(txtLog);
+        }
+
+        // ---------------- 文件选择 ----------------
+        void PickExe()
+        {
+            OpenFileDialog d = new OpenFileDialog();
+            d.Filter = "程序|h3-ncnn-vulkan.exe|可执行文件|*.exe";
+            d.Title = "选择 h3-ncnn-vulkan.exe";
+            try { d.InitialDirectory = Path.GetDirectoryName(txtExe.Text); } catch { }
+            if (d.ShowDialog(this) == DialogResult.OK) { txtExe.Text = d.FileName; RefreshExeState(); }
+        }
+
+        void RefreshExeState()
+        {
+            if (lblExeState == null) return;
+            string exe = txtExe.Text.Trim();
+            if (!File.Exists(exe))
+            {
+                lblExeState.Text = "程序不存在，请重新选择";
+                lblExeState.ForeColor = Color.FromArgb(255, 190, 190);
+                return;
+            }
+            string md = txtModelDir == null ? "" : txtModelDir.Text.Trim();
+            string[] need = new string[] { "transformer", "text_encoder", "vae", "audio_vae", "processor", "vision" };
+            int have = 0;
+            foreach (string n in need) if (Directory.Exists(Path.Combine(md, n))) have++;
+            lblExeState.Text = "程序就绪　模型目录 " + have + "/6 子目录" + (have == 6 ? "（完整）" : "（不完整）");
+            lblExeState.ForeColor = have == 6 ? Color.FromArgb(170, 255, 210) : Color.FromArgb(255, 210, 120);
+        }
+
+        void AddKeys()
+        {
+            OpenFileDialog d = new OpenFileDialog();
+            d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
+            d.Multiselect = true;
+            d.Title = "按顺序选择关键帧（首帧在前）";
+            if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) lstKeys.Items.Add(f);
+        }
+
+        void AddTo(ListBox box, string filter)
+        {
+            OpenFileDialog d = new OpenFileDialog();
+            d.Filter = filter;
+            d.Multiselect = true;
+            if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) box.Items.Add(f);
+        }
+
+        void AddFiles(ListBox box, IDataObject data)
+        {
+            if (data == null || !data.GetDataPresent(DataFormats.FileDrop)) return;
+            string[] files = (string[])data.GetData(DataFormats.FileDrop);
+            if (files == null) return;
+            foreach (string f in files) if (File.Exists(f)) box.Items.Add(f);
+        }
+
+        void SetFromDialog(TextBox t, string filter)
+        {
+            OpenFileDialog d = new OpenFileDialog();
+            d.Filter = filter;
+            if (d.ShowDialog(this) == DialogResult.OK) t.Text = d.FileName;
+        }
+
+        void SetFromDrop(TextBox t, IDataObject data)
+        {
+            if (data == null || !data.GetDataPresent(DataFormats.FileDrop)) return;
+            string[] files = (string[])data.GetData(DataFormats.FileDrop);
+            if (files != null && files.Length > 0) t.Text = files[0];
+        }
+
+        void MoveItem(ListBox box, int dir)
+        {
+            int i = box.SelectedIndex;
+            int j = i + dir;
+            if (i < 0 || j < 0 || j >= box.Items.Count) return;
+            object o = box.Items[i];
+            box.Items.RemoveAt(i);
+            box.Items.Insert(j, o);
+            box.SelectedIndex = j;
+        }
+
+        void RemoveItem(ListBox box)
+        {
+            if (box.SelectedIndex >= 0) box.Items.RemoveAt(box.SelectedIndex);
+        }
+
+        void PickFolder(TextBox t)
+        {
+            FolderBrowserDialog d = new FolderBrowserDialog();
+            if (Directory.Exists(t.Text)) d.SelectedPath = t.Text;
+            if (d.ShowDialog(this) == DialogResult.OK) t.Text = d.SelectedPath;
+        }
+
+        void PickOutput()
+        {
+            SaveFileDialog d = new SaveFileDialog();
+            d.Filter = "WebM 视频|*.webm|MKV 视频|*.mkv";
+            d.FileName = Path.GetFileName(txtOutput.Text);
+            try { d.InitialDirectory = Path.GetDirectoryName(txtOutput.Text); } catch { }
+            if (d.ShowDialog(this) == DialogResult.OK) txtOutput.Text = d.FileName;
+        }
+
+        void AddLora()
+        {
+            OpenFileDialog d = new OpenFileDialog();
+            d.Filter = "LoRA|*.safetensors";
+            d.Multiselect = true;
+            d.Title = "选择 LoRA（可多选，按顺序叠加，强度默认 1）";
+            if (d.ShowDialog(this) != DialogResult.OK) return;
+            List<string> cur = ParseLora(txtLora.Text);
+            foreach (string f in d.FileNames) cur.Add(f);
+            txtLora.Text = string.Join(" | ", cur.ToArray());
+        }
+
+        static List<string> ParseLora(string s)
+        {
+            List<string> l = new List<string>();
+            if (string.IsNullOrEmpty(s)) return l;
+            foreach (string p in s.Split('|'))
+            {
+                string t = p.Trim();
+                if (t.Length > 0) l.Add(t);
+            }
+            return l;
+        }
+
+        // ---------------- 任务 ----------------
+        H3Job BuildJob(bool estimate)
+        {
+            H3Job j = new H3Job();
+            j.Mode = tabs.SelectedTab == tabT2 ? "t2va" : (tabs.SelectedTab == tabFL ? "fl2va" : "ref2va");
+            j.Prompt = CurrentPrompt().Trim();
+            j.Output = txtOutput.Text.Trim();
+            j.Width = (int)numW.Value;
+            j.Height = (int)numH.Value;
+            j.Frames = (int)numFrames.Value;
+            j.Steps = (int)numSteps.Value;
+            j.Seed = (int)numSeed.Value;
+            j.Device = (int)numDevice.Value;
+            j.ModelDir = txtModelDir.Text.Trim();
+            j.RoughMode = cboRough.SelectedIndex;
+            j.KvCacheMiB = (int)numKv.Value;
+            j.RamBudget = (int)numRam.Value;
+            j.VramBudget = (int)numVram.Value;
+            j.Bake = cboBake.SelectedIndex <= 0 ? "" : (string)cboBake.SelectedItem;
+            j.Estimate = estimate;
+            j.Format = cboFormat.SelectedIndex == 1 ? "mkv" : "webm";
+            j.Extra = txtExtra.Text.Trim();
+
+            foreach (object o in lstKeys.Items) j.Images.Add(Convert.ToString(o));
+            j.LastImage = txtLastImage.Text.Trim();
+            foreach (string s in txtSegFrames.Text.Split(new char[] { ',', '，', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int n;
+                if (int.TryParse(s, out n)) j.SegFrames.Add(n);
+            }
+            foreach (string line in txtSegPrompts.Lines)
+            {
+                if (line.Trim().Length == 0) j.SegPrompts.Add(null);
+                else j.SegPrompts.Add(line.Trim());
+            }
+            while (j.SegPrompts.Count > 0 && j.SegPrompts[j.SegPrompts.Count - 1] == null && j.SegPrompts.Count > j.SegCount) j.SegPrompts.RemoveAt(j.SegPrompts.Count - 1);
+
+            foreach (object o in lstRefs.Items) j.Images.Add(Convert.ToString(o));
+            j.RefVideo = txtRefVideo.Text.Trim();
+            j.RefAudio = txtRefAudio.Text.Trim();
+            j.RefShortEdge = (int)numRefShort.Value;
+            j.RefVideoShortEdge = (int)numRefVidShort.Value;
+
+            j.LoRas = ParseLora(txtLora.Text);
+            for (int i = 0; i < j.LoRas.Count; i++) j.LoRaScales.Add(1.0);
+            return j;
+        }
+
+        // 自动跑模式下任何前置失败都写日志并退出，绝不弹框挂住
+        bool AutoFail(string msg)
+        {
+            if (!Program.AutoMode) return false;
+            try
+            {
+                Append("=== " + msg);
+                string body = "rc=2 " + msg + "\r\n----- log -----\r\n" + txtLog.Text;
+                if (!string.IsNullOrEmpty(Program.AutoLogPath)) File.WriteAllText(Program.AutoLogPath, body, new UTF8Encoding(false));
+            }
+            catch { }
+            Program.AutoExitCode = 2;
+            BeginInvoke(new Action(delegate { Close(); }));
+            return true;
+        }
+
+        void StartJob(bool estimate)
+        {
+            if (proc != null && !proc.HasExited)
+            {
+                if (AutoFail("正在生成，先等它结束或点取消。")) return;
+                MessageBox.Show(this, "正在生成，先等它结束或点取消。", "提示");
+                return;
+            }
+            if (!File.Exists(txtExe.Text.Trim()))
+            {
+                if (AutoFail("找不到 h3-ncnn-vulkan.exe，请先在右上角选择程序。")) return;
+                MessageBox.Show(this, "找不到 h3-ncnn-vulkan.exe，请先在右上角选择程序。", "提示");
+                return;
+            }
+            if (Core.CountH3Processes() > 0)
+            {
+                if (AutoFail("检测到 h3-ncnn-vulkan 正在别处运行，等它结束再开始。")) return;
+                lblStatus.Text = "检测到 h3-ncnn-vulkan 正在别处运行，等它结束再开始（避免两个进程抢显存）。";
+                lblStatus.ForeColor = Color.Firebrick;
+                return;
+            }
+
+            // 环境自证：不同启动方式（双击 / 计划任务 / 服务）继承的 TEMP、用户目录可能不同
+            try
+            {
+                Append("=== 环境：CWD=" + Directory.GetCurrentDirectory() +
+                       "  USER=" + Environment.UserName +
+                       "  TEMP=" + (Environment.GetEnvironmentVariable("TEMP") ?? "") +
+                       "  USERPROFILE=" + (Environment.GetEnvironmentVariable("USERPROFILE") ?? "") +
+                       "  LOCALAPPDATA=" + (Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? ""));
+            }
+            catch { }
+
+            H3Job j = BuildJob(estimate);
+            SetDefaultOutput(j);
+            string err = Core.Validate(j);
+            if (err != null && !estimate)
+            {
+                if (AutoFail("参数有问题：" + err)) return;
+                MessageBox.Show(this, err, "参数有问题", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (err != null && estimate && string.IsNullOrEmpty(j.Prompt))
+            {
+                j.Prompt = "estimate";
+            }
+
+            txtOutput.Text = j.Output;
+            string line = Core.BuildArgumentLine(j);
+            Append(" ");
+            Append("=== " + (estimate ? "预估显存（不跑推理）" : "开始生成") + "　" + j.ModeLabel);
+            Append("=== " + txtExe.Text.Trim() + " " + line);
+
+            startedAt = DateTime.Now;
+            lastTail = "";
+            lastPercent = -1;
+            bar.Value = 0;
+            cancelFlag = false;
+            if (tickTimer != null) tickTimer.Start();
+            SetBusy(true, estimate);
+            lblStatus.Text = estimate ? "正在计算显存规划…" : "正在启动…";
+            lblStatus.ForeColor = Color.FromArgb(20, 90, 160);
+
+            string args = line;
+            string workDir = Path.GetDirectoryName(txtExe.Text.Trim());
+            Append("=== 子进程工作目录：" + workDir + "　H3_WEIGHT_TMPDIR=" + (txtTmp == null || txtTmp.Text.Trim().Length == 0 ? "(自动)" : txtTmp.Text.Trim()));
+            // 通过 cmd 启动：某些启动环境（计划任务/服务/受限父进程）下，
+            // h3 被非控制台父进程直接拉起时无法创建临时权重文件；
+            // 交给 cmd.exe 做父进程并把输出重定向到文件，GUI 负责 tail。
+            runLogPath = Path.Combine(AppInfo.DataDir, "run-" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
+            runLogOffset = 0;
+            runLogBuf.Length = 0;
+            string cmdLine = "/c " + Core.Quote(txtExe.Text.Trim()) + " " + args + " 1>" + Core.Quote(runLogPath) + " 2>&1";
+            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", cmdLine);
+            psi.WorkingDirectory = workDir;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            // 显式指定权重分页目录：不同启动方式（服务/计划任务/受限令牌）下默认临时目录可能不可写，
+            // h3 会报 create weight file failed / cannot create temporary modulation bank
+            string tmpRoot = txtTmp == null ? "" : txtTmp.Text.Trim();
+            if (tmpRoot.Length == 0)
+            {
+                // 默认放在模型根目录旁边（磁盘大）：E:\h3-ncnn-vulkan\tmp
+                try
+                {
+                    string md = txtModelDir.Text.Trim().TrimEnd('\\');
+                    string up1 = Path.GetDirectoryName(md);
+                    string up2 = up1 == null ? null : Path.GetDirectoryName(up1);
+                    if (!string.IsNullOrEmpty(up2) && Directory.Exists(up2)) tmpRoot = Path.Combine(up2, "tmp");
+                }
+                catch { }
+                if (string.IsNullOrEmpty(tmpRoot)) tmpRoot = Path.Combine(AppInfo.AppDir, "tmp");
+            }
+            try { Directory.CreateDirectory(tmpRoot); } catch { }
+            psi.EnvironmentVariables["H3_WEIGHT_TMPDIR"] = tmpRoot;
+            psi.EnvironmentVariables["TEMP"] = tmpRoot;
+            psi.EnvironmentVariables["TMP"] = tmpRoot;
+
+            proc = new Process();
+            proc.StartInfo = psi;
+            try
+            {
+                proc.Start();
+                procPid = proc.Id;
+                StartTail();
+            }
+            catch (Exception ex)
+            {
+                Append("=== 启动失败：" + ex.Message);
+                SetBusy(false, estimate);
+                lblStatus.Text = "启动失败：" + ex.Message;
+                lblStatus.ForeColor = Color.Firebrick;
+                proc = null;
+                return;
+            }
+
+            Thread t = new Thread(delegate()
+            {
+                string tail = "";
+                try
+                {
+                    StringBuilder sb = new StringBuilder();
+                    while (!proc.HasExited)
+                    {
+                        if (cancelFlag && procPid > 0) { Core.KillTree(procPid); break; }
+                        Thread.Sleep(200);
+                    }
+                    try { proc.WaitForExit(); } catch { }
+                    sb.Append(lastTail);
+                    tail = sb.ToString();
+                }
+                catch { }
+                int rc = -1;
+                try { rc = proc.ExitCode; } catch { }
+                FinishJob(rc, estimate, j);
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void SetDefaultOutput(H3Job j)
+        {
+            if (!string.IsNullOrEmpty(j.Output)) return;
+            string dir = Path.Combine(AppInfo.DefaultOutputRoot, DateTime.Now.ToString("yyyyMMdd_HHmm"));
+            string ext = "." + j.Format;
+            directoryEnsure(dir);
+            j.Output = Path.Combine(dir, "h3_" + j.Mode + "_" + DateTime.Now.ToString("HHmmss") + ext);
+        }
+
+        static void directoryEnsure(string d)
+        {
+            try { Directory.CreateDirectory(d); } catch { }
+        }
+
+        void StartTail()
+        {
+            if (tailTimer != null) { tailTimer.Stop(); tailTimer.Dispose(); }
+            tailTimer = new System.Windows.Forms.Timer();
+            tailTimer.Interval = 300;
+            tailTimer.Tick += delegate { DrainTail(); };
+            tailTimer.Start();
+        }
+
+        // 从 run-*.log 增量读取，按行喂给 OnLine；\r 原地刷新也能拆
+        void DrainTail()
+        {
+            if (string.IsNullOrEmpty(runLogPath)) return;
+            try
+            {
+                if (!File.Exists(runLogPath)) return;
+                using (FileStream fs = new FileStream(runLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    if (fs.Length <= runLogOffset) return;
+                    fs.Seek(runLogOffset, SeekOrigin.Begin);
+                    byte[] buf = new byte[Math.Min(1 << 20, fs.Length - runLogOffset)];
+                    int n = fs.Read(buf, 0, buf.Length);
+                    runLogOffset += n;
+                    runLogBuf.Append(Encoding.UTF8.GetString(buf, 0, n));
+                }
+                string all = runLogBuf.ToString();
+                int cut = Math.Max(all.LastIndexOf('\n'), all.LastIndexOf('\r'));
+                if (cut < 0) return;
+                string ready = all.Substring(0, cut + 1);
+                runLogBuf.Remove(0, cut + 1);
+                foreach (string raw in ready.Split(new char[] { '\n', '\r' }))
+                {
+                    string line = raw.TrimEnd();
+                    if (line.Length > 0) OnLine(line);
+                }
+            }
+            catch { }
+        }
+
+        void OnLine(string line)
+        {
+            if (line == null || IsDisposed) return;
+            try
+            {
+                if (InvokeRequired) { BeginInvoke(new Action<string>(OnLine), line); return; }
+            }
+            catch { return; }
+            // CLI 可能用 \r 原地刷新进度：按 \r 拆开逐段处理
+            if (line.IndexOf('\r') >= 0)
+            {
+                string[] parts = line.Split('\r');
+                foreach (string p in parts) if (p.Trim().Length > 0) OnLine(p);
+                return;
+            }
+            if (line.Trim().Length == 0) return;
+            Append(line);
+            lastTail = (lastTail + line + "\n");
+            if (lastTail.Length > 8000) lastTail = lastTail.Substring(lastTail.Length - 8000);
+            int pct;
+            string label;
+            if (Core.TryParseProgress(line, out pct, out label))
+            {
+                if (pct >= 0 && pct <= 100) bar.Value = pct;
+                lastPercent = pct;
+                lblStatus.Text = "生成中 " + pct + "%　" + Shorten(label, 90);
+            }
+            else if (line.IndexOf("loading", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                lblStatus.Text = "加载模型权重…（首次跑要几十秒到几分钟）　" + Shorten(line, 70);
+            }
+            else if (line.IndexOf("conditioning", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                lblStatus.Text = "文本编码阶段完成　" + Shorten(line, 60);
+            }
+            else if (line.IndexOf("modulation bank", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                lblStatus.Text = "调制缓存就绪　" + Shorten(line, 60);
+            }
+            else if (line.IndexOf("DiT load", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                lblStatus.Text = "DiT 加载完成，开始采样　" + Shorten(line, 60);
+            }
+            else if (line.IndexOf("VAE and media output", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                lblStatus.Text = "封装视频中…　" + Shorten(line, 60);
+            }
+        }
+
+        void Append(string s)
+        {
+            try
+            {
+                if (txtLog.Lines.Length > 900)
+                {
+                    List<string> keep = new List<string>();
+                    string[] all = txtLog.Lines;
+                    for (int i = all.Length - 450; i < all.Length; i++) keep.Add(all[i]);
+                    txtLog.Lines = keep.ToArray();
+                }
+                txtLog.AppendText(s + "\r\n");
+            }
+            catch { }
+        }
+
+        static string Shorten(string s, int n)
+        {
+            if (s == null) return "";
+            s = s.Replace("\r", " ").Replace("\n", " ").Trim();
+            return s.Length <= n ? s : s.Substring(0, n) + "…";
+        }
+
+        void FinishJob(int rc, bool estimate, H3Job j)
+        {
+            if (IsDisposed) return;
+            try
+            {
+                if (InvokeRequired) { BeginInvoke(new Action<int, bool, H3Job>(FinishJob), rc, estimate, j); return; }
+            }
+            catch { return; }
+
+            double secs = (DateTime.Now - startedAt).TotalSeconds;
+            try { if (tailTimer != null) tailTimer.Stop(); DrainTail(); } catch { }
+            SetBusy(false, estimate);
+            if (tickTimer != null) tickTimer.Stop();
+            bool canceled = cancelFlag;
+            proc = null; procPid = -1; cancelFlag = false;
+
+            string result;
+            if (estimate)
+            {
+                result = rc == 0 ? "显存规划已输出到日志（未跑推理）" : "预估失败（退出码 " + rc + "）";
+                lblStatus.Text = result;
+                lblStatus.ForeColor = rc == 0 ? Color.FromArgb(20, 120, 60) : Color.Firebrick;
+            }
+            else if (canceled || rc == -1)
+            {
+                result = "已取消";
+                lblStatus.Text = "已取消（断点/半成品可能留在输出目录）";
+                lblStatus.ForeColor = Color.DarkOrange;
+            }
+            else if (rc == 0)
+            {
+                result = "完成";
+                if (bar.Value < 100) bar.Value = 100;
+                lblStatus.Text = "完成，用时 " + FmtSecs(secs) + "： " + j.Output;
+                lblStatus.ForeColor = Color.FromArgb(20, 120, 60);
+                Append("=== 完成（" + FmtSecs(secs) + "）：" + j.Output);
+                if (!estimate) Process.Start("explorer.exe", "/select,\"" + j.Output + "\"");
+            }
+            else
+            {
+                result = "失败（退出码 " + rc + "）";
+                string tip = Core.SuggestFor(lastTail);
+                lblStatus.Text = result + (tip != null ? "　" + tip : "");
+                lblStatus.ForeColor = Color.Firebrick;
+                Append("=== " + result + (tip != null ? "　" + tip : ""));
+            }
+
+            if (Program.AutoMode)
+            {
+                try
+                {
+                    string body = "mode=" + j.Mode + " rc=" + rc + " secs=" + Math.Round(secs, 1) +
+                        " out=" + j.Output + " result=" + result + "\r\n----- log -----\r\n" + txtLog.Text;
+                    if (!string.IsNullOrEmpty(Program.AutoLogPath)) File.WriteAllText(Program.AutoLogPath, body, new UTF8Encoding(false));
+                }
+                catch { }
+                Program.AutoExitCode = rc;
+                Close();
+                return;
+            }
+
+            Core.AppendHistory("mode=" + j.Mode + " rc=" + rc + " secs=" + Math.Round(secs, 1) +
+                " size=" + j.Width + "x" + j.Height + " frames=" + j.Frames + " steps=" + j.Steps +
+                " out=" + j.Output + " result=" + result);
+        }
+
+        static string FmtSecs(double s)
+        {
+            if (s < 60) return ((int)s) + " 秒";
+            return ((int)(s / 60)) + " 分 " + ((int)(s % 60)) + " 秒";
+        }
+
+        void SetBusy(bool busy, bool estimate)
+        {
+            btnStart.Enabled = !busy;
+            btnEstimate.Enabled = !busy;
+            btnCancel.Enabled = busy;
+            tabs.Enabled = !busy;
+            btnPickExe.Enabled = !busy;
+            btnCopyCmd.Enabled = !busy;
+        }
+
+        void CancelJob()
+        {
+            if (proc == null || proc.HasExited) return;
+            cancelFlag = true;
+            lblStatus.Text = "正在取消（结束进程树）…";
+            lblStatus.ForeColor = Color.DarkOrange;
+            if (procPid > 0) Core.KillTree(procPid);
+        }
+
+        void CopyCommand()
+        {
+            try
+            {
+                H3Job j = BuildJob(false);
+                SetDefaultOutput(j);
+                string line = Core.BuildArgumentLine(j);
+                Clipboard.SetText("\"" + txtExe.Text.Trim() + "\" " + line);
+                lblStatus.Text = "命令行已复制到剪贴板";
+                lblStatus.ForeColor = Color.FromArgb(20, 90, 160);
+            }
+            catch (Exception ex)
+            {
+                lblStatus.Text = "复制失败：" + ex.Message;
+            }
+        }
+
+        void OpenOutputDir()
+        {
+            string f = txtOutput.Text.Trim();
+            string dir = null;
+            try { dir = Path.GetDirectoryName(f); } catch { }
+            if (dir == null || !Directory.Exists(dir)) dir = AppInfo.DefaultOutputRoot;
+            try { Directory.CreateDirectory(dir); } catch { }
+            try { Process.Start("explorer.exe", "\"" + dir + "\""); } catch { }
+        }
+
+        void DetectVram()
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("nvidia-smi",
+                    "--query-gpu=memory.total,memory.used,memory.free --format=csv,noheader,nounits");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
+                {
+                    string outp = p.StandardOutput.ReadToEnd();
+                    try { p.WaitForExit(6000); } catch { }
+                    string first = null;
+                    string[] lines = outp.Split('\n');
+                    foreach (string ln in lines) if (ln.Trim().Length > 0) { first = ln.Trim(); break; }
+                    if (first == null)
+                    {
+                        lblStatus.Text = "nvidia-smi 没有返回数据";
+                        return;
+                    }
+                    string[] parts = first.Split(',');
+                    int total, used, free;
+                    if (parts.Length >= 3
+                        && int.TryParse(parts[0].Trim(), out total)
+                        && int.TryParse(parts[1].Trim(), out used)
+                        && int.TryParse(parts[2].Trim(), out free))
+                    {
+                        int suggest = ((free - 512) / 256) * 256;
+                        if (suggest < 2048) suggest = 2048;
+                        if (suggest <= (int)numVram.Maximum) numVram.Value = suggest;
+                        lblStatus.Text = "显存 总 " + total + " / 已用 " + used + " / 空闲 " + free + " MiB，预算设为 " + suggest;
+                        lblStatus.ForeColor = Color.FromArgb(20, 90, 160);
+                        Append("=== 显存检测：总 " + total + " MiB，已用 " + used + " MiB，空闲 " + free + " MiB，预算设为 " + suggest + " MiB");
+                        return;
+                    }
+                    lblStatus.Text = "显卡信息解析失败：" + first;
+                }
+            }
+            catch (Exception ex)
+            {
+                lblStatus.Text = "没有 nvidia-smi（可手动填显存预算）：" + ex.Message;
+            }
+        }
+
+        void ShowHelp()
+        {
+            string[] lines = new string[]
+            {
+                "h3-ncnn-vulkan 参数对照（界面都已覆盖）：",
+                "",
+                "-p  提示词（FL2VA 可每段一条，界面上是「每段提示词」）",
+                "-o  输出文件：.webm 有损 / .mkv 无损",
+                "-i  关键帧或参考图，可重复（界面上用列表管理顺序）",
+                "-s  分辨率，必须是 32 的倍数",
+                "-f  帧数（FL2VA 每段一个，界面上是「每段帧数」）",
+                "-l  采样步数（含 0），默认 50",
+                "-r  随机种子，默认 42",
+                "-m  模型目录（默认 models/h3，建议填绝对路径）",
+                "-g  显卡序号，-1 为自动",
+                "-t  模式：t2va / fl2va / ref2va（由页签决定）",
+                "",
+                "--last-image   FL2VA 末尾帧",
+                "--reference-video / --reference-audio   Ref2VA 的视频/音频参考",
+                "--reference-short-edge / --reference-video-short-edge",
+                "--lora / --lora-scale   LoRA 文件与强度（界面里点「添加」按顺序叠加）",
+                "--bake-modulations  只构建调制 bank：video / audio / both",
+                "--rough-mode  0 精确 / 1 交替文本 / 2 交替全量 / 3 冻结全量",
+                "--kv-cache-mib / --ram-budget / --vram-budget  内存预算",
+                "--estimate-memory  只算规划不跑推理（界面上的「预估显存」）",
+                "",
+                "16 GB 显卡建议：显存预算 14336；384×256 / 56 帧 / 50 步约 6 分钟。",
+                "失败时把日志框最后几行发给作者，能直接定位。"
+            };
+            MessageBox.Show(this, string.Join("\r\n", lines), "参数说明", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // ---------------- 配置 ----------------
+        void LoadConfig()
+        {
+            Dictionary<string, object> c = Core.LoadConfig();
+            try
+            {
+                txtExe.Text = Core.GetStr(c, "exe", AppInfo.DefaultH3Exe);
+                txtModelDir.Text = Core.GetStr(c, "model", AppInfo.DefaultModelDir);
+                numW.Value = Clamp(numW, Core.GetInt(c, "w", 384));
+                numH.Value = Clamp(numH, Core.GetInt(c, "h", 256));
+                numFrames.Value = Clamp(numFrames, Core.GetInt(c, "frames", 56));
+                numSteps.Value = Clamp(numSteps, Core.GetInt(c, "steps", 50));
+                numSeed.Value = Clamp(numSeed, Core.GetInt(c, "seed", 42));
+                numDevice.Value = Clamp(numDevice, Core.GetInt(c, "device", -1));
+                numKv.Value = Clamp(numKv, Core.GetInt(c, "kv", 6144));
+                numRam.Value = Clamp(numRam, Core.GetInt(c, "ram", 0));
+                numVram.Value = Clamp(numVram, Core.GetInt(c, "vram", 14336));
+                numRefShort.Value = Clamp(numRefShort, Core.GetInt(c, "refshort", 512));
+                numRefVidShort.Value = Clamp(numRefVidShort, Core.GetInt(c, "refvshort", 768));
+                cboRough.SelectedIndex = Math.Max(0, Math.Min(3, Core.GetInt(c, "rough", 0)));
+                cboBake.SelectedIndex = Math.Max(0, Math.Min(3, Core.GetInt(c, "bake", 0)));
+                cboFormat.SelectedIndex = Math.Max(0, Math.Min(1, Core.GetInt(c, "format", 0)));
+                string p = Core.GetStr(c, "prompt", "");
+                if (p.Length > 0) { txtPromptT2.Text = p; SyncPromptFrom(txtPromptT2); }
+                txtExtra.Text = Core.GetStr(c, "extra", "");
+                txtLora.Text = Core.GetStr(c, "lora", "");
+                txtOutput.Text = Core.GetStr(c, "output", "");
+                if (txtTmp != null) txtTmp.Text = Core.GetStr(c, "tmpdir", "");
+            }
+            catch { }
+        }
+
+        static decimal Clamp(NumericUpDown n, int v)
+        {
+            if (v < n.Minimum) v = (int)n.Minimum;
+            if (v > n.Maximum) v = (int)n.Maximum;
+            return v;
+        }
+
+        void ApplyRunOptions()
+        {
+            string v;
+            if (Program.RunOptions.TryGetValue("prompt", out v) && v.Length > 0)
+            {
+                txtPromptT2.Text = v;
+                SyncPromptFrom(txtPromptT2);
+            }
+            if (Program.RunOptions.TryGetValue("out", out v)) txtOutput.Text = v;
+            if (Program.RunOptions.TryGetValue("steps", out v)) { int n; if (int.TryParse(v, out n)) numSteps.Value = Clamp(numSteps, n); }
+            if (Program.RunOptions.TryGetValue("frames", out v)) { int n; if (int.TryParse(v, out n)) numFrames.Value = Clamp(numFrames, n); }
+            if (Program.RunOptions.TryGetValue("w", out v)) { int n; if (int.TryParse(v, out n)) numW.Value = Clamp(numW, n); }
+            if (Program.RunOptions.TryGetValue("h", out v)) { int n; if (int.TryParse(v, out n)) numH.Value = Clamp(numH, n); }
+            if (Program.RunOptions.TryGetValue("seed", out v)) { int n; if (int.TryParse(v, out n)) numSeed.Value = Clamp(numSeed, n); }
+            if (Program.RunOptions.TryGetValue("vram", out v)) { int n; if (int.TryParse(v, out n)) numVram.Value = Clamp(numVram, n); }
+
+            string mode = "t2va";
+            Program.RunOptions.TryGetValue("mode", out mode);
+            if (mode == "fl2va") tabs.SelectedTab = tabFL;
+            else if (mode == "ref2va") tabs.SelectedTab = tabRef;
+            else tabs.SelectedTab = tabT2;
+
+            foreach (string f in Program.RunImages)
+            {
+                if (mode == "ref2va") lstRefs.Items.Add(f);
+                else lstKeys.Items.Add(f);
+            }
+        }
+
+        void SaveConfig()
+        {
+            Dictionary<string, object> c = new Dictionary<string, object>();
+            c["exe"] = txtExe.Text.Trim();
+            c["model"] = txtModelDir.Text.Trim();
+            c["w"] = (int)numW.Value;
+            c["h"] = (int)numH.Value;
+            c["frames"] = (int)numFrames.Value;
+            c["steps"] = (int)numSteps.Value;
+            c["seed"] = (int)numSeed.Value;
+            c["device"] = (int)numDevice.Value;
+            c["kv"] = (int)numKv.Value;
+            c["ram"] = (int)numRam.Value;
+            c["vram"] = (int)numVram.Value;
+            c["refshort"] = (int)numRefShort.Value;
+            c["refvshort"] = (int)numRefVidShort.Value;
+            c["rough"] = cboRough.SelectedIndex;
+            c["bake"] = cboBake.SelectedIndex;
+            c["format"] = cboFormat.SelectedIndex;
+            c["prompt"] = CurrentPrompt();
+            c["extra"] = txtExtra.Text.Trim();
+            c["lora"] = txtLora.Text;
+            c["tmpdir"] = txtTmp == null ? "" : txtTmp.Text.Trim();
+            c["output"] = txtOutput.Text.Trim();
+            Core.SaveConfig(c);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (proc != null && !proc.HasExited)
+            {
+                if (MessageBox.Show(this, "正在生成，退出会中断任务（已生成的部分会保留）。确定退出吗？",
+                    "确认退出", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                cancelFlag = true;
+                if (procPid > 0) Core.KillTree(procPid);
+                for (int i = 0; i < 20; i++)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(100);
+                    if (proc == null || proc.HasExited) break;
+                }
+            }
+            SaveConfig();
+            try
+            {
+                if (tailTimer != null) { tailTimer.Stop(); tailTimer.Dispose(); tailTimer = null; }
+            }
+            catch { }
+            base.OnFormClosing(e);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (Program.AutoMode)
+            {
+                Append("=== 自动跑模式（--run）：与点「开始生成」同一条路径");
+                BeginInvoke(new Action(delegate { StartJob(false); }));
+                return;
+            }
+            if (Program.ShotMode)
+            {
+                System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+                t.Interval = 900;
+                t.Tick += delegate { t.Stop(); Program.SaveShot(this); };
+                t.Start();
+            }
+        }
+    }
+}
