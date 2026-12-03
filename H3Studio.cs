@@ -13,14 +13,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · h3-ncnn-Studio")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.2.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.3.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.4.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.4.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.2.3";
+        public const string Version = "0.2.4";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -197,6 +197,33 @@ namespace H3Studio
             return null;
         }
 
+        // 界面按秒输入；h3 只认帧数，固定 24 fps
+        public static int SecondsToFrames(double sec)
+        {
+            if (sec <= 0) return 1;
+            int f = (int)Math.Round(sec * 24.0, MidpointRounding.AwayFromZero);
+            return f < 1 ? 1 : f;
+        }
+
+        public static double FramesToSeconds(int frames)
+        {
+            return Math.Round(frames / 24.0, 2);
+        }
+
+        // "2.33, 2.5" → 56, 60 帧
+        public static List<int> ParseSecondsList(string text)
+        {
+            List<int> outp = new List<int>();
+            if (text == null) return outp;
+            foreach (string s in text.Split(new char[] { ',', '，', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                double sec;
+                if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out sec) && sec > 0)
+                    outp.Add(SecondsToFrames(sec));
+            }
+            return outp;
+        }
+
         public static List<int> ResolveSegFrames(H3Job j)
         {
             int segs = Math.Max(1, j.SegCount);
@@ -215,7 +242,7 @@ namespace H3Studio
             if (j.Output == null || j.Output.Trim().Length == 0) return "请先设置输出文件路径。";
             if (j.Width <= 0 || j.Height <= 0) return "宽高必须大于 0。";
             if (j.Width % 32 != 0 || j.Height % 32 != 0) return "宽高必须是 32 的倍数（例如 384×256、640×352）。";
-            if (j.Frames <= 0) return "帧数必须大于 0。";
+            if (j.Frames <= 0) return "时长必须大于 0。";
             if (j.Steps < 1) return "采样步数至少 1。";
             if (j.KvCacheMiB < 0 || j.RamBudget < 0 || j.VramBudget < 0) return "内存/显存预算不能是负数。";
             if (j.Mode == "fl2va")
@@ -224,7 +251,7 @@ namespace H3Studio
                 if (n < 2) return "FL2VA 至少需要 2 张关键帧（或 1 张 + 末尾帧）。";
                 int segs = n - 1;
                 if (j.SegFrames.Count > 0 && j.SegFrames.Count != segs)
-                    return "每段帧数要写 " + segs + " 个（" + n + " 张关键帧 = " + segs + " 段），现在写了 " + j.SegFrames.Count + " 个。";
+                    return "每段时长要写 " + segs + " 个（" + n + " 张关键帧 = " + segs + " 段），现在写了 " + j.SegFrames.Count + " 个。";
                 if (j.SegPrompts.Count > 0 && j.SegPrompts.Count != segs)
                     return "每段提示词要写 " + segs + " 行（留空则整行用共享提示词），现在写了 " + j.SegPrompts.Count + " 行。";
                 foreach (string f in j.Images) if (!File.Exists(f)) return "关键帧不存在：" + f;
@@ -359,6 +386,17 @@ namespace H3Studio
             {
                 int n;
                 if (int.TryParse(Convert.ToString(v), out n)) return n;
+            }
+            return def;
+        }
+
+        public static double GetDouble(Dictionary<string, object> d, string k, double def)
+        {
+            object v;
+            if (d != null && d.TryGetValue(k, out v) && v != null)
+            {
+                double n;
+                if (double.TryParse(Convert.ToString(v), NumberStyles.Float, CultureInfo.InvariantCulture, out n)) return n;
             }
             return def;
         }
