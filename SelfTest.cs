@@ -46,6 +46,14 @@ namespace H3Studio
                   "MP4：h3 命令行写临时 webm");
             check(!mp4Line.Contains(".mp4"), "MP4：命令行里不出现 mp4");
 
+            // 2c) 秒数 ↔ 帧数（h3 固定 24 fps）
+            check(Core.SecondsToFrames(2.33) == 56, "秒数：2.33 秒 = 56 帧");
+            check(Core.SecondsToFrames(5.17) == 124, "秒数：5.17 秒 = 124 帧");
+            check(Core.SecondsToFrames(0.01) == 1, "秒数：极小值至少 1 帧");
+            check(Math.Abs(Core.FramesToSeconds(56) - 2.33) < 0.01, "秒数：56 帧 ≈ 2.33 秒");
+            List<int> segSec = Core.ParseSecondsList("2.33, 2.5");
+            check(segSec.Count == 2 && segSec[0] == 56 && segSec[1] == 60, "秒数：每段秒数列表 → 帧数");
+
             // 3) FL2VA：3 张关键帧 → 2 段
             H3Job f = new H3Job();
             f.Mode = "fl2va";
