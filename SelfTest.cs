@@ -57,6 +57,12 @@ namespace H3Studio
             check(!Core.IsSameProcessName("h3-ncnn-Studio", "h3-ncnn-vulkan"), "进程：h3-ncnn-Studio ≠ h3-ncnn-vulkan");
             check(Core.IsSameProcessName("h3-ncnn-vulkan.exe", "h3-ncnn-vulkan"), "进程：忽略 .exe 与大小写");
 
+            // 2e) 宽高自动对齐 32
+            check(Core.Snap32(400) == 416, "对齐：400 → 416");
+            check(Core.Snap32(250) == 256, "对齐：250 → 256");
+            check(Core.Snap32(384) == 384, "对齐：384 不变");
+            check(Core.Snap32(10) == 32, "对齐：太小取 32");
+
             // 3) FL2VA：3 张关键帧 → 2 段
             H3Job f = new H3Job();
             f.Mode = "fl2va";
