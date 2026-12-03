@@ -13,14 +13,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · h3-ncnn-Studio")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.2.8.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.8.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.9.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.9.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.2.8";
+        public const string Version = "0.2.9";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
