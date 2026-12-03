@@ -1,4 +1,4 @@
-# 大圣Ai · H3 本地生成器
+# 大圣Ai · h3-ncnn-Studio
 
 把 [h3-ncnn-vulkan](https://github.com/nihui/h3-ncnn-vulkan)（MiniMax-H3 的 ncnn/Vulkan 版，纯 CLI）封装成 Windows 桌面工具。
 三种工作流、全部命令行参数都能在界面上调，底层仍然调用原来的 `h3-ncnn-vulkan.exe`，不重写推理。
@@ -82,9 +82,9 @@ build.cmd
 `H3Studio.cs`（核心与参数拼装）、`MainForm.cs`（界面）、`ModelDownloader.cs`（模型下载窗口）、`SelfTest.cs`（自检）。
 
 ```bat
-H3Studio.exe --selftest              :: 内置回归测试（42 条）
-H3Studio.exe --shot out.png          :: 界面截图（只画自己窗体）
-H3Studio.exe --run --prompt "..." --steps 6 --vram 12288 --out out.webm
+h3-ncnn-Studio.exe --selftest              :: 内置回归测试（42 条）
+h3-ncnn-Studio.exe --shot out.png          :: 界面截图（只画自己窗体）
+h3-ncnn-Studio.exe --run --prompt "..." --steps 6 --vram 12288 --out out.webm
                                      :: 无人值守跑一条（与点「开始生成」同一条路径）
 ```
 
@@ -98,6 +98,10 @@ H3Studio.exe --run --prompt "..." --steps 6 --vram 12288 --out out.webm
 - 启动时把自身 CWD 固定到程序目录；给子进程显式设置 `TEMP`/`TMP`/`H3_WEIGHT_TMPDIR`。
 
 ## 更新记录
+
+**0.2.3**
+- 改名 **h3-ncnn-Studio**：exe、窗口标题、任务栏、用户代理全换，避免和 10 月那套
+  `H3 Studio Open`（Electron + ComfyUI）混淆；功能不变
 
 **0.2.2**
 - 名片：删掉旧二维码，右侧并排 QQ 群 / ComfyUI 招生两张码（内嵌资源，单 exe 可用）
