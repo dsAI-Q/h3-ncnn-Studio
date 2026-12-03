@@ -425,9 +425,9 @@ namespace H3Studio
             Controls.Add(g);
 
             g.Controls.Add(MkLabel("宽 × 高", 12, 24));
-            numW = MkNum(70, 22, 80, 32, 1920, 32, 384); g.Controls.Add(numW);
+            numW = MkNum(70, 22, 80, 32, 1920, 32, 832); g.Controls.Add(numW);
             Label x = MkLabel("×", 156, 24); g.Controls.Add(x);
-            numH = MkNum(174, 22, 80, 32, 1088, 32, 256); g.Controls.Add(numH);
+            numH = MkNum(174, 22, 80, 32, 1088, 32, 480); g.Controls.Add(numH);
             // 随手输入的非 32 倍数，离开输入框就自动对齐
             numW.Leave += delegate { SnapResolution(); };
             numH.Leave += delegate { SnapResolution(); };
@@ -439,7 +439,7 @@ namespace H3Studio
             numSeconds.Increment = 0.25m;
             numSeconds.Minimum = 0.1m;
             numSeconds.Maximum = 41.67m;          // 1000 帧
-            numSeconds.Value = 2.33m;             // 56 帧
+            numSeconds.Value = 5.17m;             // 124 帧
             numSeconds.Name = "seconds"; g.Controls.Add(numSeconds);
             numSeconds.ValueChanged += delegate { RefreshFpsHint(); };
 
@@ -652,6 +652,10 @@ namespace H3Studio
             Button btnGpu = new Button(); btnGpu.Text = "检测显存"; btnGpu.SetBounds(630, 622, 96, 30);
             btnGpu.Click += delegate { DetectVram(); };
             Controls.Add(btnGpu);
+
+            Button btnPreset = new Button(); btnPreset.Text = "推荐参数"; btnPreset.SetBounds(860, 622, 96, 30);
+            btnPreset.Click += delegate { ApplyRecommendedPreset(); };
+            Controls.Add(btnPreset);
 
             btnCancel = new Button(); btnCancel.Text = "取消"; btnCancel.SetBounds(230, 622, 76, 30);
             btnCancel.Enabled = false;
@@ -961,6 +965,21 @@ namespace H3Studio
             {
                 if (warn) StatusWarn("按比例失败：" + ex.Message);
             }
+        }
+
+        // h3 官方基准档：832×480 / 5.17 秒(124 帧) / 50 步（模型自带 50 步调制 bank）
+        void ApplyRecommendedPreset()
+        {
+            numW.Value = 832;
+            numH.Value = 480;
+            numSeconds.Value = 5.17m;
+            numSteps.Value = 50;
+            cboRough.SelectedIndex = 0;
+            numKv.Value = 6144;
+            numVram.Value = 12288;
+            if (tabs.SelectedTab == tabFL && chkAspectFL.Checked) ApplyAspectFromFirstImage(FirstOf(lstKeys), false);
+            else if (tabs.SelectedTab == tabRef && chkAspectRef.Checked) ApplyAspectFromFirstImage(FirstOf(lstRefs), false);
+            StatusWarn("已套用推荐参数：832×480 / 5.17 秒 / 50 步 / rough 0 / 显存 12288（h3 官方基准档）");
         }
 
         // 把宽高对齐到 32 的倍数，变了就在状态栏说一声
@@ -1837,10 +1856,10 @@ namespace H3Studio
             {
                 txtExe.Text = Core.GetStr(c, "exe", AppInfo.DefaultH3Exe);
                 txtModelDir.Text = Core.GetStr(c, "model", AppInfo.DefaultModelDir);
-                numW.Value = Clamp(numW, Core.GetInt(c, "w", 384));
-                numH.Value = Clamp(numH, Core.GetInt(c, "h", 256));
+                numW.Value = Clamp(numW, Core.GetInt(c, "w", 832));
+                numH.Value = Clamp(numH, Core.GetInt(c, "h", 480));
                 double sec = Core.GetDouble(c, "sec", 0);
-                if (sec <= 0) sec = Core.FramesToSeconds(Core.GetInt(c, "frames", 56));
+                if (sec <= 0) sec = Core.FramesToSeconds(Core.GetInt(c, "frames", 124));
                 numSeconds.Value = ClampSeconds(sec);
                 numSteps.Value = Clamp(numSteps, Core.GetInt(c, "steps", 50));
                 numSeed.Value = Clamp(numSeed, Core.GetInt(c, "seed", 42));
