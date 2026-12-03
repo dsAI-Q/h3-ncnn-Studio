@@ -47,8 +47,11 @@ namespace H3Studio
         TextBox txtOutput;
         Button btnPickOutput, btnStart, btnCancel, btnEstimate, btnCopyCmd, btnHelp, btnOpenOut;
         Label lblStatus;
+        Label lblFps;
+        ToolTip tip;
         ProgressBar bar;
         RichTextBox txtLog;
+        PictureBox picQr1, picQr2;
         Font logFont;
         bool showingAd = true;
 
@@ -74,6 +77,7 @@ namespace H3Studio
             Font = new Font("Microsoft YaHei UI", 9f);
             BackColor = Color.FromArgb(246, 249, 249);
             AllowDrop = true;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             BuildHeader();
             BuildTabs();
@@ -380,6 +384,7 @@ namespace H3Studio
             g.Controls.Add(MkLabel("帧数", 270, 24));
             numFrames = MkNum(312, 22, 70, 8, 1000, 8, 56);
             numFrames.Name = "frames"; g.Controls.Add(numFrames);
+            numFrames.ValueChanged += delegate { RefreshFpsHint(); };
 
             g.Controls.Add(MkLabel("步数", 396, 24));
             numSteps = MkNum(440, 22, 64, 1, 200, 1, 50);
@@ -415,9 +420,10 @@ namespace H3Studio
             g.Controls.Add(MkLabel("输出格式", 858, 62));
             cboFormat = new ComboBox();
             cboFormat.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboFormat.SetBounds(918, 60, 66, 24);
-            cboFormat.Items.AddRange(new object[] { ".webm", ".mkv" });
+            cboFormat.SetBounds(914, 60, 82, 24);
+            cboFormat.Items.AddRange(new object[] { ".webm", ".mkv", ".mp4 转码" });
             cboFormat.SelectedIndex = 0;
+            cboFormat.SelectedIndexChanged += delegate { RefreshFormatHint(); };
             g.Controls.Add(cboFormat);
 
             g.Controls.Add(MkLabel("模型目录", 12, 100));
@@ -436,6 +442,16 @@ namespace H3Studio
             cboBake.Items.AddRange(new object[] { "不构建", "video", "audio", "both" });
             cboBake.SelectedIndex = 0;
             g.Controls.Add(cboBake);
+
+            lblFps = new Label();
+            lblFps.AutoSize = true;
+            lblFps.Location = new Point(852, 100);
+            lblFps.ForeColor = Color.Gray;
+            lblFps.Font = new Font("Microsoft YaHei UI", 8f);
+            g.Controls.Add(lblFps);
+            RefreshFpsHint();
+            tip = new ToolTip();
+            tip.SetToolTip(cboFormat, "h3 原生只会 .webm（有损）/ .mkv（无损）；MP4 是跑完再用 ffmpeg 转码");
 
             g.Controls.Add(MkLabel("LoRA", 12, 138));
             txtLora = new TextBox();
@@ -496,6 +512,23 @@ namespace H3Studio
             l.ForeColor = Color.Gray;
             l.SetBounds(x, y, w, 20);
             parent.Controls.Add(l);
+        }
+
+        // h3 的 -f 是“帧数”，固定 24 fps（CLI 没有帧率参数）
+        void RefreshFpsHint()
+        {
+            if (lblFps == null || numFrames == null) return;
+            double sec = (double)numFrames.Value / 24.0;
+            lblFps.Text = "24 fps ≈ " + sec.ToString("0.0#") + " 秒";
+        }
+
+        void RefreshFormatHint()
+        {
+            if (cboFormat == null || lblStatus == null) return;
+            bool mp4 = cboFormat.SelectedIndex == 2;
+            if (!mp4) return;
+            lblStatus.Text = "MP4：h3 先出 webm，跑完用 ffmpeg 转码（需要 ffmpeg）";
+            lblStatus.ForeColor = Color.FromArgb(120, 80, 20);
         }
 
         void BuildBottom()
@@ -586,6 +619,23 @@ namespace H3Studio
                 catch { }
             };
             Controls.Add(txtLog);
+
+            // 两张二维码并排在名片右侧（不单独加框，直接压在日志框白底上）
+            picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 517, 712, 145, 148);
+            picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 676, 716, 140, 140);
+        }
+
+        PictureBox MakeQrPicture(string resName, string fileName, int x, int y, int w, int h)
+        {
+            PictureBox p = new PictureBox();
+            p.SetBounds(x, y, w, h);
+            p.SizeMode = PictureBoxSizeMode.Zoom;
+            p.BackColor = Color.White;
+            p.BorderStyle = BorderStyle.None;
+            p.Image = LoadResImage(resName, fileName);
+            Controls.Add(p);
+            p.BringToFront();
+            return p;
         }
 
         // ---------------- 文件选择 ----------------
@@ -731,7 +781,8 @@ namespace H3Studio
             j.VramBudget = (int)numVram.Value;
             j.Bake = cboBake.SelectedIndex <= 0 ? "" : (string)cboBake.SelectedItem;
             j.Estimate = estimate;
-            j.Format = cboFormat.SelectedIndex == 1 ? "mkv" : "webm";
+            j.Format = cboFormat.SelectedIndex == 1 ? "mkv" : (cboFormat.SelectedIndex == 2 ? "mp4" : "webm");
+            j.Mp4 = cboFormat.SelectedIndex == 2;
             j.Extra = txtExtra.Text.Trim();
 
             foreach (object o in lstKeys.Items) j.Images.Add(Convert.ToString(o));
@@ -823,10 +874,25 @@ namespace H3Studio
                 j.Prompt = "estimate";
             }
 
+            // MP4：h3 本身只会 .webm/.mkv，先写 webm，跑完用 ffmpeg 转 H.264/AAC
+            if (j.Mp4 && !estimate)
+            {
+                if (Core.FindFfmpeg() == null)
+                {
+                    if (AutoFail("输出选了 MP4，但没找到 ffmpeg.exe。")) return;
+                    MessageBox.Show(this, "输出选了 MP4，但没找到 ffmpeg.exe。\r\n\r\n把 ffmpeg 放进 PATH（或程序目录）再试，或者把输出格式改回 .webm / .mkv。", "缺少 ffmpeg", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                string odir = Path.GetDirectoryName(j.Output) ?? AppInfo.DefaultOutputRoot;
+                directoryEnsure(odir);
+                j.EncodePath = Path.Combine(odir, Path.GetFileNameWithoutExtension(j.Output) + ".encode.webm");
+            }
+
             txtOutput.Text = j.Output;
             string line = Core.BuildArgumentLine(j);
             BeginRunLog();
             if (envLine.Length > 0) Append(envLine);
+            if (j.Mp4) Append("=== 输出：MP4（h3 先生成 webm，完成后 ffmpeg 转码）");
             Append(" ");
             Append("=== " + (estimate ? "预估显存（不跑推理）" : "开始生成") + "　" + j.ModeLabel);
             Append("=== " + txtExe.Text.Trim() + " " + line);
@@ -912,6 +978,7 @@ namespace H3Studio
                 catch { }
                 int rc = -1;
                 try { rc = proc.ExitCode; } catch { }
+                if (rc == 0 && j.Mp4 && !estimate) rc = TranscodeMp4(j);
                 FinishJob(rc, estimate, j);
             });
             t.IsBackground = true;
@@ -922,7 +989,7 @@ namespace H3Studio
         {
             if (!string.IsNullOrEmpty(j.Output)) return;
             string dir = Path.Combine(AppInfo.DefaultOutputRoot, DateTime.Now.ToString("yyyyMMdd_HHmm"));
-            string ext = "." + j.Format;
+            string ext = j.Mp4 ? ".mp4" : "." + j.Format;
             directoryEnsure(dir);
             j.Output = Path.Combine(dir, "h3_" + j.Mode + "_" + DateTime.Now.ToString("HHmmss") + ext);
         }
@@ -1045,6 +1112,8 @@ namespace H3Studio
             runLogBuf.Length = 0;
             try
             {
+                if (picQr1 != null) picQr1.Visible = false;
+                if (picQr2 != null) picQr2.Visible = false;
                 txtLog.Clear();
                 txtLog.SelectAll();
                 txtLog.SelectionFont = logFont;
@@ -1060,6 +1129,84 @@ namespace H3Studio
             if (s == null) return "";
             s = s.Replace("\r", " ").Replace("\n", " ").Trim();
             return s.Length <= n ? s : s.Substring(0, n) + "…";
+        }
+
+        // 后台线程里安全刷界面
+        void UiPost(Action a)
+        {
+            try
+            {
+                if (InvokeRequired) BeginInvoke(a);
+                else a();
+            }
+            catch { }
+        }
+
+        // h3 只会 .webm/.mkv；MP4 = 跑完用 ffmpeg 转 H.264/AAC。返回 0 表示整条任务可以算成功
+        int TranscodeMp4(H3Job j)
+        {
+            string ff = Core.FindFfmpeg();
+            if (ff == null)
+            {
+                UiPost(delegate { Append("=== 找不到 ffmpeg，保留 webm：" + j.EncodePath); });
+                j.Output = j.EncodePath;
+                return 0;
+            }
+            string logPath = Path.Combine(AppInfo.DataDir, "ffmpeg-" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
+            UiPost(delegate
+            {
+                lblStatus.Text = "转码 MP4 中…（h3 推理已完成）";
+                lblStatus.ForeColor = Color.DarkOrange;
+                Append("=== 转码 MP4：" + Path.GetFileName(j.Output));
+            });
+
+            string cmd = "/c " + Core.Quote(ff) +
+                " -y -hide_banner -i " + Core.Quote(j.EncodePath) +
+                " -c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart " +
+                Core.Quote(j.Output) + " 1>" + Core.Quote(logPath) + " 2>&1";
+            int rc = -1;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", cmd);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.WorkingDirectory = Path.GetDirectoryName(j.Output) ?? AppInfo.AppDir;
+                using (Process p = Process.Start(psi))
+                {
+                    p.WaitForExit();
+                    rc = p.ExitCode;
+                }
+            }
+            catch (Exception ex)
+            {
+                UiPost(delegate { Append("=== 转码启动失败：" + ex.Message); });
+            }
+
+            if (rc == 0 && File.Exists(j.Output))
+            {
+                try { File.Delete(j.EncodePath); } catch { }
+                string size = "";
+                try { size = (new FileInfo(j.Output).Length / 1024.0 / 1024.0).ToString("0.00") + " MB"; } catch { }
+                UiPost(delegate { Append("=== MP4 转码完成：" + j.Output + "　" + size); });
+                return 0;
+            }
+
+            string tail = "";
+            try
+            {
+                string[] all = File.ReadAllLines(logPath);
+                StringBuilder sb = new StringBuilder();
+                for (int i = Math.Max(0, all.Length - 12); i < all.Length; i++) sb.AppendLine(all[i]);
+                tail = sb.ToString();
+            }
+            catch { }
+            UiPost(delegate
+            {
+                Append("=== MP4 转码失败，已保留 webm：" + j.EncodePath);
+                if (tail.Length > 0) Append(tail.TrimEnd());
+            });
+            j.Output = j.EncodePath;   // 至少给用户一条能播放的 webm
+            return 0;
         }
 
         void FinishJob(int rc, bool estimate, H3Job j)
@@ -1185,85 +1332,23 @@ namespace H3Studio
 
         // ---------------- 日志框里的品牌名片 ----------------
 
-        static string QrPictureRtf()
+        // 资源里取图，取不到再找程序目录同名文件
+        static Bitmap LoadResImage(string resName, string fileName)
         {
             try
             {
-                Bitmap src = null;
-                try
-                {
-                    System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
-                    using (Stream s = asm.GetManifestResourceStream("brand_qr.png"))
-                        if (s != null) src = new Bitmap(s);
-                }
-                catch { }
-                if (src == null)
-                {
-                    try
-                    {
-                        string fp = Path.Combine(AppInfo.AppDir, "brand_qr.png");
-                        if (File.Exists(fp)) src = new Bitmap(fp);
-                    }
-                    catch { }
-                }
-                if (src == null) return "";
-                using (src)
-                {
-                    const int px = 60;
-                    using (Bitmap b = new Bitmap(px, px, PixelFormat.Format24bppRgb))
-                    {
-                        using (Graphics g = Graphics.FromImage(b))
-                        {
-                            g.Clear(Color.White);
-                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                            g.DrawImage(src, 0, 0, px, px);
-                        }
-                        byte[] dib = ToDib(b);
-                        StringBuilder hex = new StringBuilder(dib.Length * 2);
-                        foreach (byte v in dib) hex.Append(v.ToString("x2"));
-                        return "{\\pict\\dibitmap0\\picw" + px + "\\pich" + px +
-                               "\\picwgoal900\\pichgoal900 " + hex + "}";
-                    }
-                }
+                System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
+                using (Stream s = asm.GetManifestResourceStream(resName))
+                    if (s != null) return new Bitmap(s);
             }
-            catch { return ""; }
-        }
-
-        // 24bpp 设备无关位图（RTF \dibitmap0 用）：40 字节头 + 自底向上的像素行
-        static byte[] ToDib(Bitmap b)
-        {
-            int w = b.Width, h = b.Height;
-            int stride = (w * 3 + 3) / 4 * 4;
-            byte[] outBuf = new byte[40 + stride * h];
-            WriteI32(outBuf, 0, 40);
-            WriteI32(outBuf, 4, w);
-            WriteI32(outBuf, 8, h);
-            WriteI16(outBuf, 12, 1);
-            WriteI16(outBuf, 14, 24);
-            WriteI32(outBuf, 20, stride * h);
-            WriteI32(outBuf, 24, 2835);
-            WriteI32(outBuf, 28, 2835);
-            BitmapData bd = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            catch { }
             try
             {
-                for (int y = 0; y < h; y++)
-                {
-                    IntPtr row = new IntPtr(bd.Scan0.ToInt64() + (long)bd.Stride * (h - 1 - y));
-                    Marshal.Copy(row, outBuf, 40 + y * stride, w * 3);
-                }
+                string fp = Path.Combine(AppInfo.AppDir, fileName);
+                if (File.Exists(fp)) return new Bitmap(fp);
             }
-            finally { b.UnlockBits(bd); }
-            return outBuf;
-        }
-
-        static void WriteI32(byte[] b, int o, int v)
-        {
-            b[o] = (byte)v; b[o + 1] = (byte)(v >> 8); b[o + 2] = (byte)(v >> 16); b[o + 3] = (byte)(v >> 24);
-        }
-
-        static void WriteI16(byte[] b, int o, int v)
-        {
-            b[o] = (byte)v; b[o + 1] = (byte)(v >> 8);
+            catch { }
+            return null;
         }
 
         // 名片直接写进日志框：文字可复制，URL 蓝字下划线、可点开
@@ -1274,22 +1359,21 @@ namespace H3Studio
             sb.Append(@"{\fonttbl{\f0\fnil\fcharset134 Microsoft YaHei UI;}}");
             sb.Append(@"{\colortbl;\red38\green52\blue60;\red0\green90\blue186;\red176\green32\blue32;\red110\green120\blue120;}");
             sb.Append(@"\viewkind4\uc1\pard\f0\fs18 ");
-            sb.Append(QrPictureRtf());
             sb.Append(@"\b\fs20 大圣Ai学习基地\b0\fs18\cf1  · 大圣Ai自习室\cf0\par ");
             AddAdLinkLine(sb, "大圣Ai-BLOG：", "https://dashengai.pages.dev/");
             AddAdLinkLine(sb, "油管频道：", "https://youtu.be/p0uEXwDDAeI");
             AddAdLinkLine(sb, "UP主B站：", "https://space.bilibili.com/2083795366");
             AddAdLinkLine(sb, "电报Telegram：", "https://t.me/xiaozcomfyui");
             AddAdLinkLine(sb, "X推特：", "https://x.com/dashengai_comfy");
-            sb.Append(@"\pard\f0\fs17\sl-220\slmult0\cf1 公众号：大时代Ai　QQ学习群：1051067251\cf0\par ");
+            sb.Append(@"\pard\f0\fs16\cf1 公众号：大时代Ai　QQ学习群：1051067251\cf0\par ");
             AddAdLinkLine(sb, "更多工作流：", "https://docs.qq.com/doc/p/425ff71f35534e92d83b857d6a2b576f147a3215");
-            sb.Append(@"\pard\f0\fs17\sl-220\slmult0\cf3 扫码加好友 / 进群 · 商务微信：qrock168　（开始生成后这里显示实时日志）\cf0\par }");
+            sb.Append(@"\pard\f0\fs16\cf3 商务微信：qrock168　（右侧扫码：QQ群 / ComfyUI 招生）\cf0\par }");
             return sb.ToString();
         }
 
         static void AddAdLinkLine(StringBuilder sb, string label, string url)
         {
-            sb.Append(@"\pard\f0\fs17\sl-220\slmult0\cf1 ");
+            sb.Append(@"\pard\f0\fs16\cf1 ");
             sb.Append(RtfText(label));
             sb.Append(@"{\cf2\ul ").Append(RtfText(url)).Append(@"}\ul0\cf0\par ");
         }
@@ -1309,6 +1393,8 @@ namespace H3Studio
                 txtLog.Rtf = BuildAdRtf();
                 txtLog.Select(0, 0);
                 txtLog.ScrollToCaret();
+                if (picQr1 != null) picQr1.Visible = picQr1.Image != null;
+                if (picQr2 != null) picQr2.Visible = picQr2.Image != null;
             }
             catch
             {
@@ -1456,7 +1542,7 @@ namespace H3Studio
                 numRefVidShort.Value = Clamp(numRefVidShort, Core.GetInt(c, "refvshort", 768));
                 cboRough.SelectedIndex = Math.Max(0, Math.Min(3, Core.GetInt(c, "rough", 0)));
                 cboBake.SelectedIndex = Math.Max(0, Math.Min(3, Core.GetInt(c, "bake", 0)));
-                cboFormat.SelectedIndex = Math.Max(0, Math.Min(1, Core.GetInt(c, "format", 0)));
+                cboFormat.SelectedIndex = Math.Max(0, Math.Min(2, Core.GetInt(c, "format", 0)));
                 string p = Core.GetStr(c, "prompt", "");
                 if (p.Length > 0) { txtPromptT2.Text = p; SyncPromptFrom(txtPromptT2); }
                 txtExtra.Text = Core.GetStr(c, "extra", "");
