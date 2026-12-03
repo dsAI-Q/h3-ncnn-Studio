@@ -534,8 +534,17 @@ namespace H3Studio
             bool mp4 = cboFormat.SelectedIndex == 2;
             if (mp4 && lblStatus != null)
             {
-                lblStatus.Text = "MP4：h3 先出 webm，跑完用 ffmpeg 转码（需要 ffmpeg）";
-                lblStatus.ForeColor = Color.FromArgb(120, 80, 20);
+                string ff = Core.FindFfmpeg();
+                if (ff != null)
+                {
+                    lblStatus.Text = "MP4：已找到 ffmpeg（" + ff + "），跑完自动转码";
+                    lblStatus.ForeColor = Color.FromArgb(20, 110, 60);
+                }
+                else
+                {
+                    lblStatus.Text = "MP4：没找到 ffmpeg.exe（放 PATH 或程序目录），只能出 webm";
+                    lblStatus.ForeColor = Color.Firebrick;
+                }
             }
             SyncOutputExtension();
         }
