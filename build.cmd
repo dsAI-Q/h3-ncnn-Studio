@@ -9,7 +9,7 @@ if not exist "%CSC%" (
 )
 
 "%CSC%" /nologo /codepage:65001 /target:winexe /platform:anycpu /optimize+ /warn:4 ^
-  /out:H3Studio.exe ^
+  /out:h3-ncnn-Studio.exe ^
   /win32icon:icon.ico ^
   /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll ^
   /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
@@ -21,5 +21,5 @@ if errorlevel 1 (
   echo BUILD FAILED
   exit /b 1
 )
-echo BUILD OK: H3Studio.exe
+echo BUILD OK: h3-ncnn-Studio.exe
 endlocal
