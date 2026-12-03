@@ -5,6 +5,13 @@
 
 ![主界面](screenshots/main.png)
 
+## 新功能（0.2.1）
+
+- **名片放进日志框**：不生成时，日志框里直接显示大圣Ai的联系方式与二维码，链接蓝色可点、
+  文字可选中复制；点「开始生成」后日志覆盖整块，跑完自动恢复名片。
+- **修参数区遮挡**：标签改为按文字自适应宽度，`宽 × 高`、`帧数`、`模型目录`、`输出格式`
+  等输入框不再被左边标签盖住，数值和路径都能完整显示。
+
 ## 新功能（0.2.0）
 
 - **一键下载全套模型**：魔塔 `nihuisyzl/h3-ncnn`（46 个文件 / 191.9 GB）或 HF `nihui-szyl/h3-ncnn`（44 个 / 191.9 GB），
@@ -62,11 +69,11 @@
 build.cmd
 ```
 
-只需 .NET Framework 4.x 自带的 `csc.exe`，无第三方依赖。源码三个文件：
-`H3Studio.cs`（核心与参数拼装）、`MainForm.cs`（界面）、`SelfTest.cs`（自检）。
+只需 .NET Framework 4.x 自带的 `csc.exe`，无第三方依赖。源码四个文件：
+`H3Studio.cs`（核心与参数拼装）、`MainForm.cs`（界面）、`ModelDownloader.cs`（模型下载窗口）、`SelfTest.cs`（自检）。
 
 ```bat
-H3Studio.exe --selftest              :: 内置回归测试（25 条）
+H3Studio.exe --selftest              :: 内置回归测试（40 条）
 H3Studio.exe --shot out.png          :: 界面截图（只画自己窗体）
 H3Studio.exe --run --prompt "..." --steps 6 --vram 12288 --out out.webm
                                      :: 无人值守跑一条（与点「开始生成」同一条路径）
@@ -82,6 +89,13 @@ H3Studio.exe --run --prompt "..." --steps 6 --vram 12288 --out out.webm
 - 启动时把自身 CWD 固定到程序目录；给子进程显式设置 `TEMP`/`TMP`/`H3_WEIGHT_TMPDIR`。
 
 ## 更新记录
+
+**0.2.1**
+- 品牌名片改为直接画在日志框里（RichTextBox + RTF 内嵌二维码），可复制、链接可点；
+  生成时日志覆盖，跑完恢复
+- 修参数区标签遮挡输入框：标签 AutoSize，`宽 × 高` / `帧数` / `模型目录` / `输出格式` 恢复完整显示
+- 修自动模式（`--auto-log`）写日志时误把名片内容当成运行日志
+- 内置二维码资源随 exe 编译（`/resource:brand_qr.png`），单 exe 也能显示
 
 **0.2.0**
 - 新增「下载全套模型」窗口：魔塔/HF 双源、aria2 多线程、断点续传、跳过已完成、磁盘检查、自动安装 aria2
