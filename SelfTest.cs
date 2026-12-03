@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 
@@ -34,6 +34,17 @@ namespace H3Studio
             j.Prompt = "a red teapot rotates";
             line = Core.BuildArgumentLine(j);
             check(line.Contains("\"a red teapot rotates\""), "提示词含空格时加引号");
+
+            // 2b) MP4：h3 实际写临时 webm，最终文件仍是 mp4
+            H3Job mp4 = new H3Job();
+            mp4.Mode = "t2va"; mp4.Prompt = "x";
+            mp4.Output = @"E:\out\a.mp4";
+            mp4.EncodePath = @"E:\out\a.encode.webm";
+            mp4.Format = "mp4"; mp4.Mp4 = true;
+            string mp4Line = Core.BuildArgumentLine(mp4);
+            check(mp4Line.EndsWith("-o E:\\out\\a.encode.webm") || mp4Line.EndsWith("-o \"E:\\out\\a.encode.webm\""),
+                  "MP4：h3 命令行写临时 webm");
+            check(!mp4Line.Contains(".mp4"), "MP4：命令行里不出现 mp4");
 
             // 3) FL2VA：3 张关键帧 → 2 段
             H3Job f = new H3Job();
