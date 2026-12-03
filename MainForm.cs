@@ -37,7 +37,7 @@ namespace H3Studio
         NumericUpDown numRefShort, numRefVidShort;
 
         // 高级参数
-        NumericUpDown numW, numH, numFrames, numSteps, numSeed, numDevice;
+        NumericUpDown numW, numH, numSeconds, numSteps, numSeed, numDevice;
         NumericUpDown numKv, numRam, numVram;
         ComboBox cboRough, cboBake, cboFormat;
         TextBox txtModelDir, txtExtra, txtLora, txtTmp;
@@ -208,7 +208,7 @@ namespace H3Studio
             tabFL.Controls.Add(btnKeyDel);
 
             Label l4 = new Label();
-            l4.Text = "每段帧数（段数＝关键帧数-1，逗号分隔；留空＝全部用「帧数」）";
+            l4.Text = "每段时长（秒，段数＝关键帧数-1，逗号分隔；留空＝全部用上面的「时长」）";
             l4.SetBounds(516, 96, 460, 20);
             tabFL.Controls.Add(l4);
             txtSegFrames = new TextBox();
@@ -381,10 +381,16 @@ namespace H3Studio
             Label x = MkLabel("×", 156, 24); g.Controls.Add(x);
             numH = MkNum(174, 22, 80, 32, 1088, 32, 256); g.Controls.Add(numH);
 
-            g.Controls.Add(MkLabel("帧数", 270, 24));
-            numFrames = MkNum(312, 22, 70, 8, 1000, 8, 56);
-            numFrames.Name = "frames"; g.Controls.Add(numFrames);
-            numFrames.ValueChanged += delegate { RefreshFpsHint(); };
+            g.Controls.Add(MkLabel("时长(秒)", 262, 24));
+            numSeconds = new NumericUpDown();
+            numSeconds.SetBounds(326, 22, 64, 24);
+            numSeconds.DecimalPlaces = 2;
+            numSeconds.Increment = 0.25m;
+            numSeconds.Minimum = 0.1m;
+            numSeconds.Maximum = 41.67m;          // 1000 帧
+            numSeconds.Value = 2.33m;             // 56 帧
+            numSeconds.Name = "seconds"; g.Controls.Add(numSeconds);
+            numSeconds.ValueChanged += delegate { RefreshFpsHint(); };
 
             g.Controls.Add(MkLabel("步数", 396, 24));
             numSteps = MkNum(440, 22, 64, 1, 200, 1, 50);
@@ -514,12 +520,12 @@ namespace H3Studio
             parent.Controls.Add(l);
         }
 
-        // h3 的 -f 是“帧数”，固定 24 fps（CLI 没有帧率参数）
+        // 界面输入秒数，h3 只认帧数（固定 24 fps）
         void RefreshFpsHint()
         {
-            if (lblFps == null || numFrames == null) return;
-            double sec = (double)numFrames.Value / 24.0;
-            lblFps.Text = "24 fps ≈ " + sec.ToString("0.0#") + " 秒";
+            if (lblFps == null || numSeconds == null) return;
+            int frames = Core.SecondsToFrames((double)numSeconds.Value);
+            lblFps.Text = "= " + frames + " 帧 · " + Core.FramesToSeconds(frames).ToString("0.00") + " 秒";
         }
 
         void RefreshFormatHint()
@@ -770,7 +776,7 @@ namespace H3Studio
             j.Output = txtOutput.Text.Trim();
             j.Width = (int)numW.Value;
             j.Height = (int)numH.Value;
-            j.Frames = (int)numFrames.Value;
+            j.Frames = Core.SecondsToFrames((double)numSeconds.Value);
             j.Steps = (int)numSteps.Value;
             j.Seed = (int)numSeed.Value;
             j.Device = (int)numDevice.Value;
@@ -787,12 +793,7 @@ namespace H3Studio
 
             foreach (object o in lstKeys.Items) j.Images.Add(Convert.ToString(o));
             j.LastImage = txtLastImage.Text.Trim();
-            foreach (string s in txtSegFrames.Text.Split(new char[] { ',', '，', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                int n;
-                if (int.TryParse(s, out n)) j.SegFrames.Add(n);
-            }
-            foreach (string line in txtSegPrompts.Lines)
+            foreach (int f in Core.ParseSecondsList(txtSegFrames.Text)) j.SegFrames.Add(f);            foreach (string line in txtSegPrompts.Lines)
             {
                 if (line.Trim().Length == 0) j.SegPrompts.Add(null);
                 else j.SegPrompts.Add(line.Trim());
@@ -1499,7 +1500,7 @@ namespace H3Studio
                 "-o  输出文件：.webm 有损 / .mkv 无损",
                 "-i  关键帧或参考图，可重复（界面上用列表管理顺序）",
                 "-s  分辨率，必须是 32 的倍数",
-                "-f  帧数（FL2VA 每段一个，界面上是「每段帧数」）",
+                "-f  帧数（h3 固定 24 fps；界面上按「时长(秒)」输入，自动换算成帧数）",
                 "-l  采样步数（含 0），默认 50",
                 "-r  随机种子，默认 42",
                 "-m  模型目录（默认 models/h3，建议填绝对路径）",
@@ -1531,7 +1532,9 @@ namespace H3Studio
                 txtModelDir.Text = Core.GetStr(c, "model", AppInfo.DefaultModelDir);
                 numW.Value = Clamp(numW, Core.GetInt(c, "w", 384));
                 numH.Value = Clamp(numH, Core.GetInt(c, "h", 256));
-                numFrames.Value = Clamp(numFrames, Core.GetInt(c, "frames", 56));
+                double sec = Core.GetDouble(c, "sec", 0);
+                if (sec <= 0) sec = Core.FramesToSeconds(Core.GetInt(c, "frames", 56));
+                numSeconds.Value = ClampSeconds(sec);
                 numSteps.Value = Clamp(numSteps, Core.GetInt(c, "steps", 50));
                 numSeed.Value = Clamp(numSeed, Core.GetInt(c, "seed", 42));
                 numDevice.Value = Clamp(numDevice, Core.GetInt(c, "device", -1));
@@ -1560,6 +1563,13 @@ namespace H3Studio
             return v;
         }
 
+        static decimal ClampSeconds(double sec)
+        {
+            if (sec < 0.1) sec = 0.1;
+            if (sec > 41.67) sec = 41.67;
+            return (decimal)Math.Round(sec, 2);
+        }
+
         void ApplyRunOptions()
         {
             string v;
@@ -1570,7 +1580,7 @@ namespace H3Studio
             }
             if (Program.RunOptions.TryGetValue("out", out v)) txtOutput.Text = v;
             if (Program.RunOptions.TryGetValue("steps", out v)) { int n; if (int.TryParse(v, out n)) numSteps.Value = Clamp(numSteps, n); }
-            if (Program.RunOptions.TryGetValue("frames", out v)) { int n; if (int.TryParse(v, out n)) numFrames.Value = Clamp(numFrames, n); }
+            if (Program.RunOptions.TryGetValue("frames", out v)) { int n; if (int.TryParse(v, out n)) numSeconds.Value = ClampSeconds(n / 24.0); }
             if (Program.RunOptions.TryGetValue("w", out v)) { int n; if (int.TryParse(v, out n)) numW.Value = Clamp(numW, n); }
             if (Program.RunOptions.TryGetValue("h", out v)) { int n; if (int.TryParse(v, out n)) numH.Value = Clamp(numH, n); }
             if (Program.RunOptions.TryGetValue("seed", out v)) { int n; if (int.TryParse(v, out n)) numSeed.Value = Clamp(numSeed, n); }
@@ -1596,7 +1606,7 @@ namespace H3Studio
             c["model"] = txtModelDir.Text.Trim();
             c["w"] = (int)numW.Value;
             c["h"] = (int)numH.Value;
-            c["frames"] = (int)numFrames.Value;
+            c["sec"] = (double)numSeconds.Value;
             c["steps"] = (int)numSteps.Value;
             c["seed"] = (int)numSeed.Value;
             c["device"] = (int)numDevice.Value;
