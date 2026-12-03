@@ -11,16 +11,16 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyTitle("大圣Ai · H3 本地生成器")]
+[assembly: System.Reflection.AssemblyTitle("大圣Ai · h3-ncnn-Studio")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.2.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.2.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.3.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.2.2";
+        public const string Version = "0.2.3";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -433,7 +433,7 @@ namespace H3Studio
             }
             if (help)
             {
-                MessageBox.Show("大圣Ai · H3 本地生成器 " + AppInfo.Version + "\r\n\r\n" +
+                MessageBox.Show("大圣Ai · h3-ncnn-Studio " + AppInfo.Version + "\r\n\r\n" +
                     "把 h3-ncnn-vulkan 的 CLI 封装成桌面工具。\r\n" +
                     "命令行参数：\r\n  --selftest   跑内置自检\r\n  --shot [路径] 截图\r\n  --help       本说明",
                     "关于", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -458,7 +458,7 @@ namespace H3Studio
             }
 
             bool created;
-            using (Mutex m = new Mutex(true, "H3Studio_SingleInstance_v1", out created))
+            using (Mutex m = new Mutex(true, "h3-ncnn-Studio_SingleInstance_v1", out created))
             {
                 if (!created && !noMutex)
                 {
