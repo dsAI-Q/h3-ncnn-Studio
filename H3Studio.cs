@@ -13,14 +13,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · h3-ncnn-Studio")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.2.7.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.7.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.8.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.8.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.2.7";
+        public const string Version = "0.2.8";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -319,20 +319,65 @@ namespace H3Studio
             return false;
         }
 
-        public static int CountH3Processes()
+        // 进程名比较：去掉 .exe、忽略大小写，必须完全相同
+        // （旧实现用 IndexOf("h3-ncnn") 会把本工具 h3-ncnn-Studio 自己也算进去）
+        public static bool IsSameProcessName(string a, string b)
         {
-            int n = 0;
+            if (a == null || b == null) return false;
+            a = a.Trim().ToLowerInvariant();
+            b = b.Trim().ToLowerInvariant();
+            if (a.EndsWith(".exe")) a = a.Substring(0, a.Length - 4);
+            if (b.EndsWith(".exe")) b = b.Substring(0, b.Length - 4);
+            return a.Length > 0 && a == b;
+        }
+
+        public static int CountH3Processes(string exePath)
+        {
+            string want = "h3-ncnn-vulkan";
+            try
+            {
+                if (!string.IsNullOrEmpty(exePath))
+                {
+                    string fn = Path.GetFileNameWithoutExtension(exePath);
+                    if (!string.IsNullOrEmpty(fn)) want = fn;
+                }
+            }
+            catch { }
+            // 用 tasklist 按镜像名精确过滤：能看到所有会话里的进程，
+            // 也不会把本工具 h3-ncnn-Studio 算成 h3-ncnn-vulkan
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("tasklist.exe",
+                    "/FO CSV /NH /FI \"IMAGENAME eq " + want + ".exe\"");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
+                {
+                    string output = p.StandardOutput.ReadToEnd();
+                    try { p.WaitForExit(6000); } catch { }
+                    int n = 0;
+                    string needle = "\"" + want.ToLowerInvariant() + ".exe\"";
+                    foreach (string line in output.Split('\n'))
+                        if (line.ToLowerInvariant().Contains(needle)) n++;
+                    return n;
+                }
+            }
+            catch { }
+            // 兜底：.NET 枚举（同会话内一定够用）
+            int cnt = 0;
             try
             {
                 foreach (Process p in Process.GetProcesses())
                 {
-                    try { if (p.ProcessName.ToLowerInvariant().IndexOf("h3-ncnn") >= 0) n++; }
+                    try { if (IsSameProcessName(p.ProcessName, want)) cnt++; }
                     catch { }
                     finally { try { p.Dispose(); } catch { } }
                 }
             }
             catch { }
-            return n;
+            return cnt;
         }
 
         public static void KillTree(int pid)
@@ -461,7 +506,7 @@ namespace H3Studio
             // h3 会用 CWD 落临时权重文件，必须固定到程序目录
             try { Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory); } catch { }
 
-            bool shot = false, selftest = false, help = false, noMutex = false, checkFf = false;
+            bool shot = false, selftest = false, help = false, noMutex = false, checkFf = false, checkH3 = false;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i].ToLowerInvariant();
@@ -488,6 +533,33 @@ namespace H3Studio
                 else if (a == "--help" || a == "-h") help = true;
                 else if (a == "--no-mutex") noMutex = true;
                 else if (a == "--check-ffmpeg") checkFf = true;
+                else if (a == "--check-h3") checkH3 = true;
+            }
+            if (checkH3)
+            {
+                StringBuilder sb2 = new StringBuilder();
+                int n = Core.CountH3Processes(AppInfo.DefaultH3Exe);
+                sb2.AppendLine("h3=" + n + " (exe=" + AppInfo.DefaultH3Exe + ")");
+                try
+                {
+                    foreach (Process p in Process.GetProcesses())
+                    {
+                        try
+                        {
+                            string nm = p.ProcessName;
+                            if (nm.ToLowerInvariant().Contains("h3"))
+                                sb2.AppendLine("  pid=" + p.Id + " name=" + nm +
+                                    " same=" + Core.IsSameProcessName(nm, "h3-ncnn-vulkan"));
+                        }
+                        catch { }
+                        finally { try { p.Dispose(); } catch { } }
+                    }
+                }
+                catch { }
+                try { Console.WriteLine(sb2.ToString()); } catch { }
+                try { File.WriteAllText(Path.Combine(AppInfo.DataDir, "h3-check.txt"), sb2.ToString(), new UTF8Encoding(false)); } catch { }
+                Environment.Exit(0);
+                return;
             }
             if (checkFf)
             {
