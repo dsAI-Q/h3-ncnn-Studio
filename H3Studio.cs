@@ -1,0 +1,440 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+[assembly: System.Reflection.AssemblyTitle("大圣Ai · H3 本地生成器")]
+[assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
+[assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.1.0.0")]
+
+namespace H3Studio
+{
+    static class AppInfo
+    {
+        public const string Version = "0.1.0";
+        public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
+        public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
+        public static string DataDir
+        {
+            get
+            {
+                string d = Path.Combine(AppDir, "data");
+                try { Directory.CreateDirectory(d); } catch { }
+                return d;
+            }
+        }
+        public static string ConfigPath { get { return Path.Combine(DataDir, "settings.json"); } }
+        public static string HistoryPath { get { return Path.Combine(DataDir, "history.jsonl"); } }
+        public static string DefaultModelDir { get { return @"E:\h3-ncnn-vulkan\models\h3"; } }
+        public static string DefaultOutputRoot { get { return @"E:\h3-ncnn-vulkan\output"; } }
+    }
+
+    class H3Job
+    {
+        public string Mode = "t2va";
+        public string Prompt = "";
+        public string Output = "";
+        public int Width = 384;
+        public int Height = 256;
+        public int Frames = 56;
+        public int Steps = 50;
+        public int Seed = 42;
+        public int Device = -1;
+        public string ModelDir = AppInfo.DefaultModelDir;
+        public int RoughMode = 0;
+        public int KvCacheMiB = 6144;
+        public int RamBudget = 0;
+        public int VramBudget = 14336;
+        public string Bake = "";
+        public bool Estimate = false;
+        public string Format = "webm";
+
+        public List<string> Images = new List<string>();
+        public string LastImage = "";
+        public List<int> SegFrames = new List<int>();
+        public List<string> SegPrompts = new List<string>();
+        public string RefVideo = "";
+        public string RefAudio = "";
+        public int RefShortEdge = 512;
+        public int RefVideoShortEdge = 768;
+        public List<string> LoRas = new List<string>();
+        public List<double> LoRaScales = new List<double>();
+        public string Extra = "";
+
+        public string ModeLabel
+        {
+            get
+            {
+                if (Mode == "t2va") return "文生视频（T2VA）";
+                if (Mode == "fl2va") return "首尾帧（FL2VA）";
+                if (Mode == "ref2va") return "多模态参考（Ref2VA）";
+                return Mode;
+            }
+        }
+
+        // FL2VA：关键帧两两之间为一段；末尾帧算作最后一帧
+        public int SegCount
+        {
+            get
+            {
+                int n = Images.Count + (string.IsNullOrEmpty(LastImage) ? 0 : 1);
+                return Math.Max(1, n - 1);
+            }
+        }
+    }
+
+    static class Core
+    {
+        static Regex[] progressRules = new Regex[]
+        {
+            // 真实输出格式（实测）：DiT 1/2 3.29 s、video VAE 2/3
+            new Regex(@"DiT\s+(\d+)\s*/\s*(\d+)", RegexOptions.IgnoreCase),
+            new Regex(@"video VAE\s+(\d+)\s*/\s*(\d+)", RegexOptions.IgnoreCase),
+            new Regex(@"(?:step|步)\s*(\d+)\s*/\s*(\d+)", RegexOptions.IgnoreCase),
+            new Regex(@"(\d+)\s*/\s*(\d+)\s*(?:steps?|步)", RegexOptions.IgnoreCase),
+            new Regex(@"frame\s*(\d+)\s*/\s*(\d+)", RegexOptions.IgnoreCase),
+            new Regex(@"(\d+(?:\.\d+)?)\s*%")
+        };
+
+        public static string Quote(string s)
+        {
+            if (s == null) s = "";
+            if (s.Length > 0 && s.IndexOfAny(new char[] { ' ', '\t', '"' }) < 0) return s;
+            return "\"" + s.Replace("\"", "\\\"") + "\"";
+        }
+
+        public static string BuildArgumentLine(H3Job j)
+        {
+            List<string> a = new List<string>();
+            a.Add("-t"); a.Add(j.Mode);
+            a.Add("-p"); a.Add(Quote(j.Prompt));
+            a.Add("-s"); a.Add(j.Width + "," + j.Height);
+
+            if (j.Mode == "fl2va")
+            {
+                foreach (string img in j.Images) { a.Add("-i"); a.Add(Quote(img)); }
+                if (!string.IsNullOrEmpty(j.LastImage)) { a.Add("--last-image"); a.Add(Quote(j.LastImage)); }
+                List<int> frames = ResolveSegFrames(j);
+                foreach (int f in frames) { a.Add("-f"); a.Add(f.ToString()); }
+                foreach (string p in j.SegPrompts)
+                {
+                    if (p == null) continue;
+                    a.Add("-p"); a.Add(Quote(p));
+                }
+            }
+            else
+            {
+                a.Add("-f"); a.Add(j.Frames.ToString());
+                if (j.Mode == "ref2va")
+                {
+                    foreach (string img in j.Images) { a.Add("-i"); a.Add(Quote(img)); }
+                    if (!string.IsNullOrEmpty(j.RefVideo)) { a.Add("--reference-video"); a.Add(Quote(j.RefVideo)); }
+                    if (!string.IsNullOrEmpty(j.RefAudio)) { a.Add("--reference-audio"); a.Add(Quote(j.RefAudio)); }
+                    a.Add("--reference-short-edge"); a.Add(j.RefShortEdge.ToString());
+                    a.Add("--reference-video-short-edge"); a.Add(j.RefVideoShortEdge.ToString());
+                }
+            }
+
+            a.Add("-l"); a.Add(j.Steps.ToString());
+            a.Add("-r"); a.Add(j.Seed.ToString());
+            if (!string.IsNullOrEmpty(j.ModelDir)) { a.Add("-m"); a.Add(Quote(j.ModelDir)); }
+            if (j.Device >= 0) { a.Add("-g"); a.Add(j.Device.ToString()); }
+            if (!string.IsNullOrEmpty(j.Bake)) { a.Add("--bake-modulations"); a.Add(j.Bake); }
+            if (j.RoughMode > 0) { a.Add("--rough-mode"); a.Add(j.RoughMode.ToString()); }
+            a.Add("--kv-cache-mib"); a.Add(j.KvCacheMiB.ToString());
+            a.Add("--ram-budget"); a.Add(j.RamBudget.ToString());
+            a.Add("--vram-budget"); a.Add(j.VramBudget.ToString());
+            for (int i = 0; i < j.LoRas.Count; i++)
+            {
+                a.Add("--lora"); a.Add(Quote(j.LoRas[i]));
+            }
+            if (j.LoRas.Count > 0)
+            {
+                List<string> sc = new List<string>();
+                for (int i = 0; i < j.LoRas.Count; i++)
+                    sc.Add((i < j.LoRaScales.Count ? j.LoRaScales[i] : 1.0).ToString("0.###", CultureInfo.InvariantCulture));
+                a.Add("--lora-scale"); a.Add(string.Join(",", sc.ToArray()));
+            }
+            if (j.Estimate) a.Add("--estimate-memory");
+            if (!string.IsNullOrEmpty(j.Extra)) a.Add(j.Extra);
+            a.Add("-o"); a.Add(Quote(j.Output));
+            return string.Join(" ", a.ToArray());
+        }
+
+        public static List<int> ResolveSegFrames(H3Job j)
+        {
+            int segs = Math.Max(1, j.SegCount);
+            if (j.SegFrames.Count == 0)
+            {
+                List<int> fallback = new List<int>();
+                for (int i = 0; i < segs; i++) fallback.Add(j.Frames);
+                return fallback;
+            }
+            return j.SegFrames;
+        }
+
+        public static string Validate(H3Job j)
+        {
+            if (string.IsNullOrWhiteSpace(j.Prompt)) return "提示词不能为空。";
+            if (j.Output == null || j.Output.Trim().Length == 0) return "请先设置输出文件路径。";
+            if (j.Width <= 0 || j.Height <= 0) return "宽高必须大于 0。";
+            if (j.Width % 32 != 0 || j.Height % 32 != 0) return "宽高必须是 32 的倍数（例如 384×256、640×352）。";
+            if (j.Frames <= 0) return "帧数必须大于 0。";
+            if (j.Steps < 1) return "采样步数至少 1。";
+            if (j.KvCacheMiB < 0 || j.RamBudget < 0 || j.VramBudget < 0) return "内存/显存预算不能是负数。";
+            if (j.Mode == "fl2va")
+            {
+                int n = j.Images.Count + (string.IsNullOrEmpty(j.LastImage) ? 0 : 1);
+                if (n < 2) return "FL2VA 至少需要 2 张关键帧（或 1 张 + 末尾帧）。";
+                int segs = n - 1;
+                if (j.SegFrames.Count > 0 && j.SegFrames.Count != segs)
+                    return "每段帧数要写 " + segs + " 个（" + n + " 张关键帧 = " + segs + " 段），现在写了 " + j.SegFrames.Count + " 个。";
+                if (j.SegPrompts.Count > 0 && j.SegPrompts.Count != segs)
+                    return "每段提示词要写 " + segs + " 行（留空则整行用共享提示词），现在写了 " + j.SegPrompts.Count + " 行。";
+                foreach (string f in j.Images) if (!File.Exists(f)) return "关键帧不存在：" + f;
+                if (!string.IsNullOrEmpty(j.LastImage) && !File.Exists(j.LastImage)) return "末尾帧不存在：" + j.LastImage;
+            }
+            if (j.Mode == "ref2va")
+            {
+                if (j.Images.Count == 0 && string.IsNullOrEmpty(j.RefVideo) && string.IsNullOrEmpty(j.RefAudio))
+                    return "Ref2VA 至少要给一张参考图、一段参考视频或一段参考音频。";
+                foreach (string f in j.Images) if (!File.Exists(f)) return "参考图不存在：" + f;
+                if (!string.IsNullOrEmpty(j.RefVideo) && !File.Exists(j.RefVideo)) return "参考视频不存在：" + j.RefVideo;
+                if (!string.IsNullOrEmpty(j.RefAudio) && !File.Exists(j.RefAudio)) return "参考音频不存在：" + j.RefAudio;
+            }
+            foreach (string l in j.LoRas) if (!File.Exists(l)) return "LoRA 文件不存在：" + l;
+            if (!string.IsNullOrEmpty(j.ModelDir) && !Directory.Exists(j.ModelDir)) return "模型目录不存在：" + j.ModelDir;
+            return null;
+        }
+
+        public static bool TryParseProgress(string line, out int percent, out string label)
+        {
+            percent = -1; label = null;
+            if (string.IsNullOrEmpty(line)) return false;
+            for (int i = 0; i < progressRules.Length; i++)
+            {
+                Match m = progressRules[i].Match(line);
+                if (!m.Success) continue;
+                if (i == progressRules.Length - 1)
+                {
+                    double v;
+                    if (double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+                    {
+                        percent = (int)Math.Max(0, Math.Min(100, v));
+                        label = line.Trim();
+                        return true;
+                    }
+                    continue;
+                }
+                int cur, total;
+                if (int.TryParse(m.Groups[1].Value, out cur) && int.TryParse(m.Groups[2].Value, out total) && total > 0)
+                {
+                    percent = (int)Math.Max(0, Math.Min(100, 100.0 * cur / total));
+                    label = line.Trim();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static int CountH3Processes()
+        {
+            int n = 0;
+            try
+            {
+                foreach (Process p in Process.GetProcesses())
+                {
+                    try { if (p.ProcessName.ToLowerInvariant().IndexOf("h3-ncnn") >= 0) n++; }
+                    catch { }
+                    finally { try { p.Dispose(); } catch { } }
+                }
+            }
+            catch { }
+            return n;
+        }
+
+        public static void KillTree(int pid)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("taskkill", "/PID " + pid + " /T /F");
+                psi.CreateNoWindow = true; psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi)) { try { p.WaitForExit(8000); } catch { } }
+            }
+            catch { }
+        }
+
+        public static string SuggestFor(string tail)
+        {
+            if (string.IsNullOrEmpty(tail)) return null;
+            string t = tail.ToLowerInvariant();
+            if (t.IndexOf("maxstoragebufferrange") >= 0 || t.IndexOf("attention scores requires") >= 0)
+                return "参考图/视频太大：把「图像短边」降到 512 左右（16 GB 卡 2048 会超过 Vulkan 单缓冲上限），或降低分辨率。";
+            if (t.IndexOf("available vram fell below") >= 0)
+                return "可用显存不够：关掉占显存的程序（游戏/浏览器硬解），或点「检测显存」按实际可用值调低「显存预算」再试。";
+            if (t.IndexOf("vkallocatememory") >= 0 || t.IndexOf("out of device memory") >= 0)
+                return "显存不足：把「显存预算」调低（如 12000/10240），或降低分辨率/帧数，然后重试。";
+            if (t.IndexOf("h3_weight_tmpdir") >= 0 || t.IndexOf("disk") >= 0 && t.IndexOf("space") >= 0)
+                return "磁盘空间或权重分页目录有问题：确认系统盘/E 盘有几十 GB 空闲，必要时设置环境变量 H3_WEIGHT_TMPDIR 指向大容量盘。";
+            if (t.IndexOf("vulkan") >= 0 && (t.IndexOf("device") >= 0 || t.IndexOf("driver") >= 0))
+                return "Vulkan 设备异常：更新显卡驱动；多显卡机器可以在「显卡序号」里显式指定（0/1）。";
+            if (t.IndexOf("model") >= 0 && (t.IndexOf("not found") >= 0 || t.IndexOf("missing") >= 0))
+                return "模型文件缺失：检查模型目录是否指向 models\\h3（41 个文件 / 191.9 GB）。";
+            return null;
+        }
+
+        public static void SaveConfig(Dictionary<string, object> cfg)
+        {
+            try
+            {
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                string tmp = AppInfo.ConfigPath + ".tmp";
+                File.WriteAllText(tmp, ser.Serialize(cfg), new UTF8Encoding(false));
+                if (File.Exists(AppInfo.ConfigPath)) File.Replace(tmp, AppInfo.ConfigPath, null);
+                else File.Move(tmp, AppInfo.ConfigPath);
+            }
+            catch { }
+        }
+
+        public static Dictionary<string, object> LoadConfig()
+        {
+            try
+            {
+                if (!File.Exists(AppInfo.ConfigPath)) return new Dictionary<string, object>();
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(AppInfo.ConfigPath, Encoding.UTF8));
+                return d ?? new Dictionary<string, object>();
+            }
+            catch { return new Dictionary<string, object>(); }
+        }
+
+        public static string GetStr(Dictionary<string, object> d, string k, string def)
+        {
+            object v;
+            if (d != null && d.TryGetValue(k, out v) && v != null) return Convert.ToString(v);
+            return def;
+        }
+
+        public static int GetInt(Dictionary<string, object> d, string k, int def)
+        {
+            object v;
+            if (d != null && d.TryGetValue(k, out v) && v != null)
+            {
+                int n;
+                if (int.TryParse(Convert.ToString(v), out n)) return n;
+            }
+            return def;
+        }
+
+        public static void AppendHistory(string line)
+        {
+            try
+            {
+                string l = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + line + Environment.NewLine;
+                File.AppendAllText(AppInfo.HistoryPath, l, new UTF8Encoding(false));
+            }
+            catch { }
+        }
+    }
+
+    static class Program
+    {
+        public static bool ShotMode = false;
+        public static string ShotPath = null;
+
+        // --run 自动跑：把界面控件按参数填好，再走与点「开始生成」完全相同的路径
+        public static bool AutoMode = false;
+        public static Dictionary<string, string> RunOptions = new Dictionary<string, string>();
+        public static List<string> RunImages = new List<string>();
+        public static string AutoLogPath = null;
+        public static int AutoExitCode = 0;
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            // 从计划任务/服务/WMI 启动时 CWD 可能是 C:\Windows\System32（不可写），
+            // h3 会用 CWD 落临时权重文件，必须固定到程序目录
+            try { Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory); } catch { }
+
+            bool shot = false, selftest = false, help = false;
+            for (int i = 0; i < args.Length; i++)
+            {
+                string a = args[i].ToLowerInvariant();
+                if (a == "--shot") { shot = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("-")) ShotPath = args[++i]; }
+                else if (a == "--selftest") selftest = true;
+                else if (a == "--run") { AutoMode = true; }
+                else if (a == "--prompt" && i + 1 < args.Length) RunOptions["prompt"] = args[++i];
+                else if (a == "--out" && i + 1 < args.Length) RunOptions["out"] = args[++i];
+                else if (a == "--mode" && i + 1 < args.Length) RunOptions["mode"] = args[++i];
+                else if (a == "--steps" && i + 1 < args.Length) RunOptions["steps"] = args[++i];
+                else if (a == "--vram" && i + 1 < args.Length) RunOptions["vram"] = args[++i];
+                else if (a == "--frames" && i + 1 < args.Length) RunOptions["frames"] = args[++i];
+                else if (a == "--w" && i + 1 < args.Length) RunOptions["w"] = args[++i];
+                else if (a == "--h" && i + 1 < args.Length) RunOptions["h"] = args[++i];
+                else if (a == "--seed" && i + 1 < args.Length) RunOptions["seed"] = args[++i];
+                else if (a == "--images" && i + 1 < args.Length)
+                {
+                    foreach (string f in args[++i].Split(';')) if (f.Trim().Length > 0) RunImages.Add(f.Trim());
+                }
+                else if (a == "--auto-log" && i + 1 < args.Length) AutoLogPath = args[++i];
+                else if (a == "--help" || a == "-h") help = true;
+            }
+            if (help)
+            {
+                MessageBox.Show("大圣Ai · H3 本地生成器 " + AppInfo.Version + "\r\n\r\n" +
+                    "把 h3-ncnn-vulkan 的 CLI 封装成桌面工具。\r\n" +
+                    "命令行参数：\r\n  --selftest   跑内置自检\r\n  --shot [路径] 截图\r\n  --help       本说明",
+                    "关于", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (selftest)
+            {
+                int fail = SelfTest.Run(Console.WriteLine);
+                Console.WriteLine(fail == 0 ? "SELFTEST OK" : "SELFTEST FAIL " + fail);
+                Environment.ExitCode = fail == 0 ? 0 : 1;
+                return;
+            }
+
+            bool created;
+            using (Mutex m = new Mutex(true, "H3Studio_SingleInstance_v1", out created))
+            {
+                if (!created)
+                {
+                    MessageBox.Show("程序已经在运行了。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                Program.ShotMode = shot;
+                Application.Run(new MainForm());
+            }
+        }
+
+        public static void SaveShot(Form f)
+        {
+            try
+            {
+                string path = ShotPath;
+                if (string.IsNullOrEmpty(path)) path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "shot.png");
+                Rectangle r = new Rectangle(0, 0, f.ClientSize.Width, f.ClientSize.Height);
+                using (Bitmap bmp = new Bitmap(Math.Max(1, r.Width), Math.Max(1, r.Height)))
+                {
+                    // 只画自己的窗体，不抓屏（不把用户桌面上别的内容拍进去）
+                    f.DrawToBitmap(bmp, r);
+                    bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            catch { }
+            Application.Exit();
+        }
+    }
+}
