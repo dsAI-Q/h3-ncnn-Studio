@@ -13,14 +13,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · h3-ncnn-Studio")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.2.6.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.6.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.7.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.7.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.2.6";
+        public const string Version = "0.2.7";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -461,7 +461,7 @@ namespace H3Studio
             // h3 会用 CWD 落临时权重文件，必须固定到程序目录
             try { Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory); } catch { }
 
-            bool shot = false, selftest = false, help = false, noMutex = false;
+            bool shot = false, selftest = false, help = false, noMutex = false, checkFf = false;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i].ToLowerInvariant();
@@ -487,6 +487,16 @@ namespace H3Studio
                 else if (a.StartsWith("--fetch-models=")) FetchModelsMode = a.Substring("--fetch-models=".Length);
                 else if (a == "--help" || a == "-h") help = true;
                 else if (a == "--no-mutex") noMutex = true;
+                else if (a == "--check-ffmpeg") checkFf = true;
+            }
+            if (checkFf)
+            {
+                string ff = Core.FindFfmpeg();
+                string line = ff == null ? "ffmpeg=NOT FOUND" : "ffmpeg=" + ff;
+                try { Console.WriteLine(line); } catch { }
+                try { File.WriteAllText(Path.Combine(AppInfo.DataDir, "ffmpeg-check.txt"), line, new UTF8Encoding(false)); } catch { }
+                Environment.Exit(ff == null ? 1 : 0);
+                return;
             }
             if (help)
             {
