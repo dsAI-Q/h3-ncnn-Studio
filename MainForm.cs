@@ -734,13 +734,40 @@ namespace H3Studio
             if (d.ShowDialog(this) == DialogResult.OK) t.Text = d.SelectedPath;
         }
 
+        // 另存为：输出框为空时也要给一个可用文件名，否则「保存」按钮是灰的
         void PickOutput()
         {
+            string cur = txtOutput.Text.Trim();
+            string dir = null;
+            try { dir = Path.GetDirectoryName(cur); } catch { }
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) dir = AppInfo.DefaultOutputRoot;
+            try { Directory.CreateDirectory(dir); } catch { }
+
+            string ext = cboFormat.SelectedIndex == 1 ? ".mkv" : (cboFormat.SelectedIndex == 2 ? ".mp4" : ".webm");
+            string name = "";
+            try { name = Path.GetFileName(cur); } catch { }
+            if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                name = "h3_" + CurrentModeName() + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ext;
+
             SaveFileDialog d = new SaveFileDialog();
-            d.Filter = "WebM 视频|*.webm|MKV 视频|*.mkv";
-            d.FileName = Path.GetFileName(txtOutput.Text);
-            try { d.InitialDirectory = Path.GetDirectoryName(txtOutput.Text); } catch { }
-            if (d.ShowDialog(this) == DialogResult.OK) txtOutput.Text = d.FileName;
+            d.Title = "选择输出文件";
+            d.Filter = "WebM 视频|*.webm|MKV 视频|*.mkv|MP4 视频|*.mp4|所有文件|*.*";
+            d.FilterIndex = cboFormat.SelectedIndex == 1 ? 2 : (cboFormat.SelectedIndex == 2 ? 3 : 1);
+            d.DefaultExt = ext.TrimStart('.');
+            d.AddExtension = true;
+            d.OverwritePrompt = true;
+            d.FileName = name;
+            d.InitialDirectory = dir;
+            if (d.ShowDialog(this) != DialogResult.OK) return;
+
+            string chosen = d.FileName;
+            txtOutput.Text = chosen;
+            // 扩展名要和格式一致，不然 h3 写出 webm 却叫 .mp4
+            string ce = Path.GetExtension(chosen).ToLowerInvariant();
+            if (ce == ".mkv") cboFormat.SelectedIndex = 1;
+            else if (ce == ".mp4") cboFormat.SelectedIndex = 2;
+            else if (ce == ".webm") cboFormat.SelectedIndex = 0;
+            else txtOutput.Text = chosen + ext;
         }
 
         void AddLora()
@@ -768,10 +795,15 @@ namespace H3Studio
         }
 
         // ---------------- 任务 ----------------
+        string CurrentModeName()
+        {
+            return tabs.SelectedTab == tabT2 ? "t2va" : (tabs.SelectedTab == tabFL ? "fl2va" : "ref2va");
+        }
+
         H3Job BuildJob(bool estimate)
         {
             H3Job j = new H3Job();
-            j.Mode = tabs.SelectedTab == tabT2 ? "t2va" : (tabs.SelectedTab == tabFL ? "fl2va" : "ref2va");
+            j.Mode = CurrentModeName();
             j.Prompt = CurrentPrompt().Trim();
             j.Output = txtOutput.Text.Trim();
             j.Width = (int)numW.Value;
