@@ -13,14 +13,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · h3-ncnn-Studio")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.2.9.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.9.0")]
+[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.3.0.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.2.9";
+        public const string Version = "0.3.0";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -222,6 +222,14 @@ namespace H3Studio
             if (sec <= 0) return 1;
             int f = (int)Math.Round(sec * 24.0, MidpointRounding.AwayFromZero);
             return f < 1 ? 1 : f;
+        }
+
+        // 宽高必须是 32 的倍数：取最近的 32 倍数（至少 32）
+        public static int Snap32(int v)
+        {
+            if (v <= 32) return 32;
+            int n = (int)Math.Round(v / 32.0, MidpointRounding.AwayFromZero) * 32;
+            return n < 32 ? 32 : n;
         }
 
         public static double FramesToSeconds(int frames)
