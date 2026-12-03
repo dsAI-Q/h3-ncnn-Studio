@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -73,7 +73,7 @@ namespace H3Studio
                 if (log != null) log("正在下载 aria2（约 2.4 MB，来自 aria2 官方 GitHub 发布包）…");
                 using (WebClient wc = new WebClient())
                 {
-                    wc.Headers.Add("User-Agent", "H3Studio/" + AppInfo.Version);
+                    wc.Headers.Add("User-Agent", "h3-ncnn-Studio/" + AppInfo.Version);
                     wc.DownloadFile(InstallUrl, tmp);
                 }
                 string h = Sha256(tmp);
@@ -348,7 +348,7 @@ namespace H3Studio
             for (int hop = 0; hop < 6; hop++)
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-                req.UserAgent = "Mozilla/5.0 H3Studio/" + AppInfo.Version;
+                req.UserAgent = "Mozilla/5.0 h3-ncnn-Studio/" + AppInfo.Version;
                 req.Timeout = timeoutMs;
                 req.ReadWriteTimeout = timeoutMs;
                 req.AllowAutoRedirect = false;
