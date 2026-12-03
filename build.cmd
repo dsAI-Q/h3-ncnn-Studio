@@ -10,9 +10,11 @@ if not exist "%CSC%" (
 
 "%CSC%" /nologo /codepage:65001 /target:winexe /platform:anycpu /optimize+ /warn:4 ^
   /out:H3Studio.exe ^
+  /win32icon:icon.ico ^
   /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll ^
   /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
-  /resource:brand_qr.png,brand_qr.png ^
+  /resource:qr_group.png,qr_group.png ^
+  /resource:qr_comfy.png,qr_comfy.png ^
   H3Studio.cs MainForm.cs ModelDownloader.cs SelfTest.cs
 
 if errorlevel 1 (
