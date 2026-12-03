@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -13,14 +14,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · h3-ncnn-Studio")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.3.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.3.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.3.3.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.3.3.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.3.1";
+        public const string Version = "0.3.3";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -230,6 +231,139 @@ namespace H3Studio
             if (v <= 32) return 32;
             int n = (int)Math.Round(v / 32.0, MidpointRounding.AwayFromZero) * 32;
             return n < 32 ? 32 : n;
+        }
+
+        // 给系统留的内存红线：低于它就拒绝开始 / 自动停止
+        public const long MinFreeRamMB = 2048;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MEMORYSTATUSEX
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+        static MEMORYSTATUSEX GetMem()
+        {
+            MEMORYSTATUSEX m = new MEMORYSTATUSEX();
+            m.dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+            try { GlobalMemoryStatusEx(ref m); } catch { }
+            return m;
+        }
+
+        public static long AvailPhysMB()
+        {
+            try
+            {
+                MEMORYSTATUSEX m = GetMem();
+                if (m.ullAvailPhys == 0) return -1;
+                return (long)(m.ullAvailPhys / 1024 / 1024);
+            }
+            catch { return -1; }
+        }
+
+        public static long TotalPhysMB()
+        {
+            try
+            {
+                MEMORYSTATUSEX m = GetMem();
+                if (m.ullTotalPhys == 0) return -1;
+                return (long)(m.ullTotalPhys / 1024 / 1024);
+            }
+            catch { return -1; }
+        }
+
+        // PNG 里的文本块总量（ComfyUI 会把整段 prompt/workflow 塞进 tEXt，h3 解码会崩）
+        public static long PngTextBytes(string path)
+        {
+            try
+            {
+                string ext = Path.GetExtension(path).ToLowerInvariant();
+                if (ext != ".png") return 0;
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    byte[] sig = new byte[8];
+                    if (fs.Read(sig, 0, 8) != 8) return 0;
+                    byte[] hdr = new byte[8];
+                    long total = 0;
+                    while (fs.Position + 8 <= fs.Length)
+                    {
+                        if (fs.Read(hdr, 0, 8) != 8) break;
+                        int len = (hdr[0] << 24) | (hdr[1] << 16) | (hdr[2] << 8) | hdr[3];
+                        string type = Encoding.ASCII.GetString(hdr, 4, 4);
+                        if (len < 0 || fs.Position + len + 4 > fs.Length) break;
+                        if (type == "tEXt" || type == "iTXt" || type == "zTXt") total += len;
+                        fs.Seek(len + 4, SeekOrigin.Current);
+                        if (type == "IEND") break;
+                        if (total > 4L * 1024 * 1024) break;
+                    }
+                    return total;
+                }
+            }
+            catch { return 0; }
+        }
+
+        // 超过 64 KiB 文本块的 PNG 先做成干净副本再用
+        public static bool NeedsSanitize(string path)
+        {
+            return PngTextBytes(path) > 64 * 1024;
+        }
+
+        public static string Sha1(string s)
+        {
+            try
+            {
+                using (System.Security.Cryptography.SHA1 sha = System.Security.Cryptography.SHA1.Create())
+                {
+                    byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(s ?? ""));
+                    StringBuilder sb = new StringBuilder();
+                    foreach (byte b in h) sb.Append(b.ToString("x2"));
+                    return sb.ToString();
+                }
+            }
+            catch { return Guid.NewGuid().ToString("N"); }
+        }
+
+        // 参考图里 ComfyUI 写的 tEXt 元数据会让 h3 直接崩（0xC0000409）：
+        // 复制一份去掉元数据的 PNG 给 h3 用，原文件不动。返回新路径；不需要处理时返回 null
+        public static string SanitizeImage(string path, string outDir, out string note)
+        {
+            note = null;
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+                if (!NeedsSanitize(path)) return null;
+                Directory.CreateDirectory(outDir);
+                FileInfo fi = new FileInfo(path);
+                string key = Sha1(path + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks);
+                string dst = Path.Combine(outDir, key.Substring(0, 16) + ".png");
+                if (!File.Exists(dst))
+                {
+                    using (Image im = Image.FromFile(path))
+                    using (Bitmap b = new Bitmap(im.Width, im.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                    {
+                        using (Graphics g = Graphics.FromImage(b)) g.DrawImage(im, 0, 0, im.Width, im.Height);
+                        b.Save(dst, System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                }
+                note = "参考图含 " + (PngTextBytes(path) / 1024) + " KiB 元数据（ComfyUI 写的），h3 解这种图会崩；已改用无元数据副本：" + dst;
+                return dst;
+            }
+            catch (Exception ex)
+            {
+                note = "参考图去元数据失败（" + ex.Message + "），仍用原图";
+                return null;
+            }
         }
 
         // 从运行日志头部判断选中的显卡是不是 AMD（核显跑 h3 会崩，日志里有设备表）
@@ -509,6 +643,7 @@ namespace H3Studio
     {
         public static bool ShotMode = false;
         public static string ShotPath = null;
+        public static string CheckImagePath = null;
 
         // --run 自动跑：把界面控件按参数填好，再走与点「开始生成」完全相同的路径
         public static bool AutoMode = false;
@@ -563,12 +698,31 @@ namespace H3Studio
                 else if (a == "--no-mutex") noMutex = true;
                 else if (a == "--check-ffmpeg") checkFf = true;
                 else if (a == "--check-h3") checkH3 = true;
+                else if (a == "--check-image" && i + 1 < args.Length) CheckImagePath = args[++i];
+            }
+            if (!string.IsNullOrEmpty(CheckImagePath))
+            {
+                StringBuilder sb3 = new StringBuilder();
+                string note = null;
+                string dst = Core.SanitizeImage(CheckImagePath, Path.Combine(AppInfo.DataDir, "refs"), out note);
+                sb3.AppendLine("image=" + CheckImagePath);
+                sb3.AppendLine("png_text_bytes=" + Core.PngTextBytes(CheckImagePath));
+                sb3.AppendLine("needs_sanitize=" + Core.NeedsSanitize(CheckImagePath));
+                sb3.AppendLine("sanitized=" + (dst ?? "(no)"));
+                if (note != null) sb3.AppendLine("note=" + note);
+                try { Console.WriteLine(sb3.ToString()); } catch { }
+                try { File.WriteAllText(Path.Combine(AppInfo.DataDir, "image-check.txt"), sb3.ToString(), new UTF8Encoding(false)); } catch { }
+                Environment.Exit(0);
+                return;
             }
             if (checkH3)
             {
                 StringBuilder sb2 = new StringBuilder();
                 int n = Core.CountH3Processes(AppInfo.DefaultH3Exe);
                 sb2.AppendLine("h3=" + n + " (exe=" + AppInfo.DefaultH3Exe + ")");
+                sb2.AppendLine("ram_total_mb=" + Core.TotalPhysMB());
+                sb2.AppendLine("ram_avail_mb=" + Core.AvailPhysMB());
+                sb2.AppendLine("min_free_ram_mb=" + Core.MinFreeRamMB);
                 try
                 {
                     foreach (Process p in Process.GetProcesses())
