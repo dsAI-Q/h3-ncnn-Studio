@@ -35,6 +35,7 @@ namespace H3Studio
         TextBox txtRefVideo, txtRefAudio;
         Button btnPickRefVideo, btnPickRefAudio;
         NumericUpDown numRefShort, numRefVidShort;
+        Label lblRefVidEdge;
         CheckBox chkAspectFL, chkAspectRef;
         bool loadingConfig;
 
@@ -314,6 +315,7 @@ namespace H3Studio
             tabRef.Controls.Add(r3);
             txtRefVideo = new TextBox();
             txtRefVideo.SetBounds(516, 138, 360, 24);
+            txtRefVideo.TextChanged += delegate { UpdateRefVidEdgeState(); };
             txtRefVideo.AllowDrop = true;
             txtRefVideo.DragEnter += delegate(object s, DragEventArgs e) { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
             txtRefVideo.DragDrop += delegate(object s, DragEventArgs e) { SetFromDrop(txtRefVideo, e.Data); };
@@ -346,6 +348,7 @@ namespace H3Studio
             tabRef.Controls.Add(numRefShort);
 
             Label r6 = new Label();
+            lblRefVidEdge = r6;
             r6.Text = "视频短边";
             r6.SetBounds(676, 222, 60, 20);
             tabRef.Controls.Add(r6);
@@ -356,19 +359,20 @@ namespace H3Studio
 
             Label r7 = new Label();
             r7.ForeColor = Color.FromArgb(110, 120, 120);
-            r7.Text = "参考图/视频越大越慢；先用 512 / 768 试。";
+            r7.Text = "参考图/视频越大越慢；视频短边只对参考视频生效。";
             r7.SetBounds(12, 240, 480, 20);
             tabRef.Controls.Add(r7);
 
             // 按第一张参考图的宽高比生成（保持总像素量，宽高各自对齐 32）
             chkAspectRef = new CheckBox();
             chkAspectRef.Text = "按首图比例";
-            chkAspectRef.SetBounds(830, 221, 140, 22);
+            chkAspectRef.SetBounds(830, 221, 130, 22);
             chkAspectRef.CheckedChanged += delegate
             {
                 if (chkAspectRef.Checked && !loadingConfig) ApplyAspectFromFirstImage(FirstOf(lstRefs), true);
             };
             tabRef.Controls.Add(chkAspectRef);
+            UpdateRefVidEdgeState();
         }
 
         TextBox MakePrompt()
@@ -923,6 +927,14 @@ namespace H3Studio
             }
         }
 
+        // 视频短边只在填了参考视频时生效，没填就置灰
+        void UpdateRefVidEdgeState()
+        {
+            bool has = txtRefVideo != null && txtRefVideo.Text.Trim().Length > 0;
+            if (numRefVidShort != null) numRefVidShort.Enabled = has;
+            if (lblRefVidEdge != null) lblRefVidEdge.ForeColor = has ? SystemColors.ControlText : Color.Gray;
+        }
+
         static string FirstOf(ListBox box)
         {
             if (box == null || box.Items.Count == 0) return null;
@@ -965,6 +977,12 @@ namespace H3Studio
             {
                 if (warn) StatusWarn("按比例失败：" + ex.Message);
             }
+        }
+
+        void HintAspectOverride()
+        {
+            bool on = (tabs.SelectedTab == tabFL && chkAspectFL.Checked) || (tabs.SelectedTab == tabRef && chkAspectRef.Checked);
+            if (on) StatusWarn("已勾选「按首图比例」：开始生成时会按第一张图重算画面，手动改的宽高会被覆盖（取消勾选才按手动值）");
         }
 
         // h3 官方基准档：832×480 / 5.17 秒(124 帧) / 50 步（模型自带 50 步调制 bank）
