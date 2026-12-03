@@ -5,6 +5,15 @@
 
 ![主界面](screenshots/main.png)
 
+## 新功能（0.2.2）
+
+- **名片改版**：右侧并排两张二维码（QQ 群 / ComfyUI 招生），左侧联系方式与可点链接不变；
+  生成时日志覆盖整块，跑完恢复。
+- **猴子图标**：exe 与窗口图标换成 LocModel 下载器同款（内嵌 16–256 px 六档）。
+- **MP4 输出**：格式下拉新增 `.mp4 转码`。h3 原生只写 `.webm`/`.mkv`，选 MP4 时先出临时 webm，
+  跑完用 ffmpeg 转 H.264 + AAC，临时文件自动删除。
+- **帧率提示**：「帧数」旁实时显示按 24 fps 折算的时长（h3 固定 24 fps，CLI 没有帧率参数）。
+
 ## 新功能（0.2.1）
 
 - **名片放进日志框**：不生成时，日志框里直接显示大圣Ai的联系方式与二维码，链接蓝色可点、
@@ -73,7 +82,7 @@ build.cmd
 `H3Studio.cs`（核心与参数拼装）、`MainForm.cs`（界面）、`ModelDownloader.cs`（模型下载窗口）、`SelfTest.cs`（自检）。
 
 ```bat
-H3Studio.exe --selftest              :: 内置回归测试（40 条）
+H3Studio.exe --selftest              :: 内置回归测试（42 条）
 H3Studio.exe --shot out.png          :: 界面截图（只画自己窗体）
 H3Studio.exe --run --prompt "..." --steps 6 --vram 12288 --out out.webm
                                      :: 无人值守跑一条（与点「开始生成」同一条路径）
@@ -89,6 +98,13 @@ H3Studio.exe --run --prompt "..." --steps 6 --vram 12288 --out out.webm
 - 启动时把自身 CWD 固定到程序目录；给子进程显式设置 `TEMP`/`TMP`/`H3_WEIGHT_TMPDIR`。
 
 ## 更新记录
+
+**0.2.2**
+- 名片：删掉旧二维码，右侧并排 QQ 群 / ComfyUI 招生两张码（内嵌资源，单 exe 可用）
+- 图标：exe + 窗口改用猴子图标（`/win32icon:icon.ico`，16/24/32/48/64/128/256）
+- MP4：新增 `.mp4 转码`（h3 出 webm → ffmpeg 转 H.264+AAC），找不到 ffmpeg 会明确提示
+- 「帧数」旁显示 24 fps 折算时长；`SelfTest` 增加 2 条 MP4 命令行用例（共 42 条）
+- 修上一版名片在日志框底部被裁一行的问题（改用自然行距 + 8 pt）
 
 **0.2.1**
 - 品牌名片改为直接画在日志框里（RichTextBox + RTF 内嵌二维码），可复制、链接可点；
