@@ -380,6 +380,9 @@ namespace H3Studio
             numW = MkNum(70, 22, 80, 32, 1920, 32, 384); g.Controls.Add(numW);
             Label x = MkLabel("×", 156, 24); g.Controls.Add(x);
             numH = MkNum(174, 22, 80, 32, 1088, 32, 256); g.Controls.Add(numH);
+            // 随手输入的非 32 倍数，离开输入框就自动对齐
+            numW.Leave += delegate { SnapResolution(); };
+            numH.Leave += delegate { SnapResolution(); };
 
             g.Controls.Add(MkLabel("时长(秒)", 262, 24));
             numSeconds = new NumericUpDown();
@@ -833,6 +836,30 @@ namespace H3Studio
         }
 
         // ---------------- 任务 ----------------
+        // 把宽高对齐到 32 的倍数，变了就在状态栏说一声
+        void SnapResolution()
+        {
+            if (numW == null || numH == null) return;
+            int w = (int)numW.Value, h = (int)numH.Value;
+            int sw = Core.Snap32(w), sh = Core.Snap32(h);
+            bool changed = false;
+            if (sw != w)
+            {
+                numW.Value = Math.Min(numW.Maximum, Math.Max(numW.Minimum, (decimal)sw));
+                changed = true;
+            }
+            if (sh != h)
+            {
+                numH.Value = Math.Min(numH.Maximum, Math.Max(numH.Minimum, (decimal)sh));
+                changed = true;
+            }
+            if (changed && lblStatus != null)
+            {
+                lblStatus.Text = "分辨率已按 32 对齐：" + w + "×" + h + " → " + (int)numW.Value + "×" + (int)numH.Value;
+                lblStatus.ForeColor = Color.FromArgb(120, 80, 20);
+            }
+        }
+
         string CurrentModeName()
         {
             return tabs.SelectedTab == tabT2 ? "t2va" : (tabs.SelectedTab == tabFL ? "fl2va" : "ref2va");
@@ -931,6 +958,7 @@ namespace H3Studio
             }
             catch { }
 
+            SnapResolution();
             H3Job j = BuildJob(estimate);
             SetDefaultOutput(j);
             // 输出扩展名必须和当前格式一致，否则会出“webm 里装 mp4”或名字对不上的问题
@@ -1398,6 +1426,7 @@ namespace H3Studio
         {
             try
             {
+                SnapResolution();
                 H3Job j = BuildJob(false);
                 SetDefaultOutput(j);
                 if (j.Mp4)
