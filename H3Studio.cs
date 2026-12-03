@@ -14,14 +14,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · h3-ncnn-Studio")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.4.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.4.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.4.2.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.4.1";
+        public const string Version = "0.4.2";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -313,10 +313,29 @@ namespace H3Studio
             catch { return 0; }
         }
 
-        // 超过 64 KiB 文本块的 PNG 先做成干净副本再用
+        // 带 alpha 或 16 位的 PNG：h3 的解码路径会崩（实测 RGBA → 0xC0000409）
+        public static bool PngNeedsRepack(string path)
+        {
+            try
+            {
+                string ext = Path.GetExtension(path).ToLowerInvariant();
+                if (ext != ".png") return false;
+                byte[] b = new byte[26];
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    if (fs.Read(b, 0, 26) != 26) return false;
+                int depth = b[24];
+                int ctype = b[25];
+                if (depth == 16) return true;          // 16 位
+                if (ctype == 4 || ctype == 6) return true; // 灰度+alpha / RGBA
+            }
+            catch { }
+            return false;
+        }
+
+        // 超过 64 KiB 文本块、或带 alpha/16 位的 PNG 先做成干净副本再用
         public static bool NeedsSanitize(string path)
         {
-            return PngTextBytes(path) > 64 * 1024;
+            return PngTextBytes(path) > 64 * 1024 || PngNeedsRepack(path);
         }
 
         public static string Sha1(string s)
@@ -352,11 +371,18 @@ namespace H3Studio
                     using (Image im = Image.FromFile(path))
                     using (Bitmap b = new Bitmap(im.Width, im.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
                     {
-                        using (Graphics g = Graphics.FromImage(b)) g.DrawImage(im, 0, 0, im.Width, im.Height);
+                        using (Graphics g = Graphics.FromImage(b))
+                        {
+                            g.Clear(Color.White);          // 透明区域铺白，避免变黑
+                            g.DrawImage(im, 0, 0, im.Width, im.Height);
+                        }
                         b.Save(dst, System.Drawing.Imaging.ImageFormat.Png);
                     }
                 }
-                note = "参考图含 " + (PngTextBytes(path) / 1024) + " KiB 元数据（ComfyUI 写的），h3 解这种图会崩；已改用无元数据副本：" + dst;
+                string why = "";
+                if (PngTextBytes(path) > 64 * 1024) why = "含大段元数据";
+                if (PngNeedsRepack(path)) why = (why.Length > 0 ? why + "、" : "") + "带透明通道/16 位";
+                note = "参考图" + why + "，h3 解这种图会崩；已改用 24 位 RGB 副本：" + dst;
                 return dst;
             }
             catch (Exception ex)
