@@ -117,7 +117,18 @@ namespace H3Studio
             est.Prompt = "x"; est.Output = @"E:\o\a.webm"; est.Estimate = true;
             check(Core.BuildArgumentLine(est).Contains("--estimate-memory"), "高级：--estimate-memory");
 
-            // 13) 输出默认目录规则
+            // 13) 模型清单解析（魔塔 / HF 两种 JSON）
+            JavaScriptSerializerHelper js = new JavaScriptSerializerHelper();
+            string msJson = "{\"Data\":{\"Files\":[{\"Path\":\"h3/LICENSE\",\"Size\":17210,\"Type\":\"blob\"},{\"Path\":\"h3\",\"Size\":0,\"Type\":\"tree\"},{\"Path\":\"config.json\",\"Size\":412,\"Type\":\"blob\"}]}}";
+            List<RepoFile> msFiles = js.ParseMsFiles(msJson);
+            check(msFiles.Count == 2, "清单：魔塔只取 blob（tree 跳过）");
+            check(msFiles[0].Path == "h3/LICENSE" && msFiles[0].Size == 17210, "清单：魔塔路径与大小");
+            string hfJson = "[{\"type\":\"file\",\"path\":\"h3/LICENSE\",\"size\":17210},{\"type\":\"directory\",\"path\":\"h3/vae\"}]";
+            List<RepoFile> hfFiles = js.ParseHfFiles(hfJson);
+            check(hfFiles.Count == 1 && hfFiles[0].Path == "h3/LICENSE", "清单：HF 只取 file");
+            check(js.ParseMsFiles("{\"Data\":{\"Files\":[{\"Path\":\"x\",\"Size\":5,\"Type\":\"blob\"}]}}").Count == 1, "清单：网络返回小样本也能解析");
+
+            // 14) 输出默认目录规则
             check(AppInfo.DefaultOutputRoot.EndsWith("output"), "默认输出根目录在 output");
             check(AppInfo.DefaultModelDir.EndsWith("h3"), "默认模型目录以 h3 结尾");
 
