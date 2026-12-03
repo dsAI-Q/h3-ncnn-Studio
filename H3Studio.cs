@@ -13,14 +13,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · h3-ncnn-Studio")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.3.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.3.1.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.3.0";
+        public const string Version = "0.3.1";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -230,6 +230,27 @@ namespace H3Studio
             if (v <= 32) return 32;
             int n = (int)Math.Round(v / 32.0, MidpointRounding.AwayFromZero) * 32;
             return n < 32 ? 32 : n;
+        }
+
+        // 从运行日志头部判断选中的显卡是不是 AMD（核显跑 h3 会崩，日志里有设备表）
+        public static bool LogSelectsAmd(string logPath, int device)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(logPath) || !File.Exists(logPath) || device < 0) return false;
+                using (StreamReader sr = new StreamReader(logPath, Encoding.UTF8, true))
+                {
+                    for (int i = 0; i < 80; i++)
+                    {
+                        string line = sr.ReadLine();
+                        if (line == null) break;
+                        string low = line.ToLowerInvariant();
+                        if (low.StartsWith("[" + device + " ") && low.Contains("amd")) return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
         }
 
         public static double FramesToSeconds(int frames)
