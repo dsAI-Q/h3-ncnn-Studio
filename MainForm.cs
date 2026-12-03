@@ -45,6 +45,7 @@ namespace H3Studio
         Label lblStatus;
         ProgressBar bar;
         TextBox txtLog;
+        Panel brandPanel;
 
         // 运行态
         Process proc;
@@ -514,6 +515,10 @@ namespace H3Studio
             btnEstimate.Click += delegate { StartJob(true); };
             Controls.Add(btnEstimate);
 
+            Button btnModels = new Button(); btnModels.Text = "下载全套模型"; btnModels.SetBounds(736, 622, 116, 30);
+            btnModels.Click += delegate { OpenModelDownload(); };
+            Controls.Add(btnModels);
+
             Button btnGpu = new Button(); btnGpu.Text = "检测显存"; btnGpu.SetBounds(630, 622, 96, 30);
             btnGpu.Click += delegate { DetectVram(); };
             Controls.Add(btnGpu);
@@ -547,9 +552,13 @@ namespace H3Studio
             bar.Minimum = 0; bar.Maximum = 100;
             Controls.Add(bar);
 
+            brandPanel = BuildBrandPanel();
+            brandPanel.SetBounds(12, 702, 276, 186);
+            Controls.Add(brandPanel);
+
             txtLog = new TextBox();
             txtLog.Name = "log";
-            txtLog.SetBounds(12, 702, 996, 186);
+            txtLog.SetBounds(296, 702, 712, 186);
             txtLog.Multiline = true;
             txtLog.ReadOnly = true;
             txtLog.ScrollBars = ScrollBars.Vertical;
@@ -804,6 +813,7 @@ namespace H3Studio
             bar.Value = 0;
             cancelFlag = false;
             if (tickTimer != null) tickTimer.Start();
+            SetBrandVisible(false);
             SetBusy(true, estimate);
             lblStatus.Text = estimate ? "正在计算显存规划…" : "正在启动…";
             lblStatus.ForeColor = Color.FromArgb(20, 90, 160);
@@ -1023,6 +1033,7 @@ namespace H3Studio
             try { if (tailTimer != null) tailTimer.Stop(); DrainTail(); } catch { }
             SetBusy(false, estimate);
             if (tickTimer != null) tickTimer.Stop();
+            SetBrandVisible(true);
             bool canceled = cancelFlag;
             proc = null; procPid = -1; cancelFlag = false;
 
@@ -1126,6 +1137,131 @@ namespace H3Studio
             if (dir == null || !Directory.Exists(dir)) dir = AppInfo.DefaultOutputRoot;
             try { Directory.CreateDirectory(dir); } catch { }
             try { Process.Start("explorer.exe", "\"" + dir + "\""); } catch { }
+        }
+
+        Panel BuildBrandPanel()
+        {
+            Panel pan = new Panel();
+            pan.BackColor = Color.White;
+            pan.BorderStyle = BorderStyle.FixedSingle;
+            pan.Name = "brand";
+            pan.AutoScroll = false;
+
+            Label title = new Label();
+            title.Text = "Ai工具和资料学习分享：";
+            title.Font = new Font("Microsoft YaHei UI", 7.5f, FontStyle.Bold);
+            title.ForeColor = Color.FromArgb(40, 60, 70);
+            title.SetBounds(6, 4, 200, 16);
+            pan.Controls.Add(title);
+
+            string[][] rows = new string[][]
+            {
+                new string[] { "油管频道", "https://youtu.be/p0uEXwDDAeI" },
+                new string[] { "主站B站", "https://space.bilibili.com/2083795366" },
+                new string[] { "电报Telegram", "https://t.me/xiaozcomfyui" },
+                new string[] { "X推特", "https://x.com/dashengai_comfy" },
+            };
+            int y = 18;
+            foreach (string[] r in rows)
+            {
+                LinkLabel ll = new LinkLabel();
+                ll.Text = r[0];
+                ll.Font = new Font("Microsoft YaHei UI", 7f);
+                ll.LinkBehavior = LinkBehavior.HoverUnderline;
+                ll.SetBounds(6, y, 190, 14);
+                string url = r[1];
+                ll.LinkClicked += delegate
+                {
+                    try { Process.Start(url); } catch { }
+                };
+                pan.Controls.Add(ll);
+                y += 12;
+            }
+            string[] plain = new string[]
+            {
+                "微信公众号：大时代Ai",
+                "QQ学习群：1051067251",
+                "商务微信：qrock168"
+            };
+            foreach (string s in plain)
+            {
+                Label l = new Label();
+                l.Text = s;
+                l.Font = new Font("Microsoft YaHei UI", 7f);
+                l.ForeColor = Color.FromArgb(50, 60, 70);
+                l.SetBounds(6, y, 200, 14);
+                pan.Controls.Add(l);
+                y += 12;
+            }
+
+            PictureBox qr = new PictureBox();
+            qr.SetBounds(202, 16, 66, 66);
+            qr.SizeMode = PictureBoxSizeMode.Zoom;
+            try
+            {
+                System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
+                using (Stream s = asm.GetManifestResourceStream("brand_qr.png"))
+                {
+                    if (s != null) qr.Image = Image.FromStream(s);
+                }
+            }
+            catch { }
+            if (qr.Image == null)
+            {
+                try
+                {
+                    string fp = Path.Combine(AppInfo.AppDir, "brand_qr.png");
+                    if (File.Exists(fp)) qr.Image = Image.FromFile(fp);
+                }
+                catch { }
+            }
+            pan.Controls.Add(qr);
+
+            Label brand = new Label();
+            brand.Text = "大圣Ai自习室";
+            brand.Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
+            brand.ForeColor = Color.FromArgb(176, 32, 32);
+            brand.SetBounds(6, 116, 200, 24);
+            pan.Controls.Add(brand);
+
+            Label hint = new Label();
+            hint.Text = "扫码加好友 / 进群 · 更多工作流";
+            hint.Font = new Font("Microsoft YaHei UI", 7f);
+            hint.ForeColor = Color.Gray;
+            hint.SetBounds(6, 140, 240, 16);
+            pan.Controls.Add(hint);
+
+            return pan;
+        }
+
+        void SetBrandVisible(bool visible)
+        {
+            if (brandPanel == null || txtLog == null) return;
+            brandPanel.Visible = visible;
+            if (visible) txtLog.SetBounds(296, 702, 712, 186);
+            else txtLog.SetBounds(12, 702, 996, 186);
+        }
+
+        void OpenModelDownload()
+        {
+            using (ModelDownloadForm dlg = new ModelDownloadForm())
+            {
+                string guess = null;
+                try
+                {
+                    string md = txtModelDir.Text.Trim().TrimEnd('\\');
+                    guess = Path.GetDirectoryName(md);
+                }
+                catch { }
+                if (!string.IsNullOrEmpty(guess) && Directory.Exists(guess)) dlg.SetDest(guess);
+                dlg.ShowDialog(this);
+                if (!string.IsNullOrEmpty(dlg.DownloadedModelDir) && Directory.Exists(dlg.DownloadedModelDir))
+                {
+                    txtModelDir.Text = dlg.DownloadedModelDir;
+                    RefreshExeState();
+                    Append("=== 模型目录已切换：" + dlg.DownloadedModelDir);
+                }
+            }
         }
 
         void DetectVram()
