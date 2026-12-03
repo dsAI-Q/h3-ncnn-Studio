@@ -1,0 +1,15 @@
+# 构建产物（exe 通过 Release 分发）
+H3Studio.exe
+*.pdb
+
+# 运行时数据
+data/
+*.log
+probe*
+shot-*.png
+shot.png
+
+# 临时
+*.tmp
+*.bak
+obj/
