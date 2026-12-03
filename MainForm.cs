@@ -66,6 +66,8 @@ namespace H3Studio
         StringBuilder runLogBuf = new StringBuilder();
         System.Windows.Forms.Timer tailTimer;
         int lastPercent = -1;
+        int lowMemTicks;
+        bool lowMemStop;
         System.Windows.Forms.Timer tickTimer;
 
         public MainForm()
@@ -94,8 +96,32 @@ namespace H3Studio
                 double s = (DateTime.Now - startedAt).TotalSeconds;
                 if (lastPercent < 0)
                     lblStatus.Text = "运行中 " + FmtSecs(s) + "（加载权重 / 显存规划阶段）";
+                CheckFreeRam();
             };
             ShowAdCard();
+            long ram = Core.AvailPhysMB();
+            if (ram > 0) lblStatus.Text = "就绪　可用内存 " + (ram / 1024.0).ToString("0.0") + " GB（低于 2 GB 会拒绝开始 / 自动停止）";
+        }
+
+        // 运行中每秒看一次可用内存：连续 3 秒低于 2 GB 就停掉 h3，保护整机不卡死
+        void CheckFreeRam()
+        {
+            if (proc == null || proc.HasExited) { lowMemTicks = 0; return; }
+            long avail = Core.AvailPhysMB();
+            if (avail < 0) return;
+            if (avail < Core.MinFreeRamMB)
+            {
+                lowMemTicks++;
+                if (lowMemTicks == 1)
+                    Append("=== 警告：可用内存只剩 " + avail + " MB（红线 2048 MB），连续 3 秒就自动停止");
+                if (lowMemTicks >= 3)
+                {
+                    lowMemStop = true;
+                    Append("=== 可用内存不足（" + avail + " MB < 2048 MB），已自动停止，避免整机卡死");
+                    CancelJob();
+                }
+            }
+            else lowMemTicks = 0;
         }
 
         void BuildHeader()
@@ -847,6 +873,30 @@ namespace H3Studio
             lblStatus.ForeColor = Color.FromArgb(120, 80, 20);
         }
 
+        // 参考图里 ComfyUI 写的 tEXt 元数据会让 h3 直接崩（0xC0000409）：
+        // 复制一份去掉元数据的 PNG 给 h3 用，原文件不动
+        string SanitizeOneImage(string path, List<string> notes)
+        {
+            string note;
+            string dst = Core.SanitizeImage(path, Path.Combine(AppInfo.DataDir, "refs"), out note);
+            if (note != null) notes.Add(note);
+            return dst;
+        }
+
+        void SanitizeInputImages(H3Job j, List<string> notes)
+        {
+            for (int i = 0; i < j.Images.Count; i++)
+            {
+                string s = SanitizeOneImage(j.Images[i], notes);
+                if (s != null) j.Images[i] = s;
+            }
+            if (!string.IsNullOrEmpty(j.LastImage))
+            {
+                string s = SanitizeOneImage(j.LastImage, notes);
+                if (s != null) j.LastImage = s;
+            }
+        }
+
         // 把宽高对齐到 32 的倍数，变了就在状态栏说一声
         void SnapResolution()
         {
@@ -957,6 +1007,16 @@ namespace H3Studio
                 return;
             }
 
+            // 内存红线：可用物理内存不到 2 GB 就不许开跑（h3 一跑就是几十 GB 的分页量，容易把整机拖死）
+            long availRam = Core.AvailPhysMB();
+            if (availRam >= 0 && availRam < Core.MinFreeRamMB)
+            {
+                string msg = "可用内存只剩 " + availRam + " MB，低于 2 GB 红线。\r\n\r\n先关掉一些程序再开始，避免整机卡死。";
+                if (AutoFail(msg)) return;
+                MessageBox.Show(this, msg, "内存不足", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             // 环境自证：不同启动方式（双击 / 计划任务 / 服务）继承的 TEMP、用户目录可能不同
             string envLine = "";
             try
@@ -1006,11 +1066,16 @@ namespace H3Studio
                 j.EncodePath = Path.Combine(odir, Path.GetFileNameWithoutExtension(j.Output) + ".encode.webm");
             }
 
+            // 参考图/关键帧：PNG 里带大量 ComfyUI 元数据会让 h3 崩，先换成干净副本
+            List<string> refNotes = new List<string>();
+            SanitizeInputImages(j, refNotes);
+
             txtOutput.Text = j.Output;
             string line = Core.BuildArgumentLine(j);
             BeginRunLog();
             if (envLine.Length > 0) Append(envLine);
             if (j.Mp4) Append("=== 输出：MP4（h3 先生成 webm，完成后 ffmpeg 转码）");
+            foreach (string n in refNotes) Append("=== " + n);
             Append(" ");
             Append("=== " + (estimate ? "预估显存（不跑推理）" : "开始生成") + "　" + j.ModeLabel);
             Append("=== " + txtExe.Text.Trim() + " " + line);
@@ -1020,6 +1085,8 @@ namespace H3Studio
             lastPercent = -1;
             bar.Value = 0;
             cancelFlag = false;
+            lowMemTicks = 0;
+            lowMemStop = false;
             if (tickTimer != null) tickTimer.Start();
             SetBusy(true, estimate);
             lblStatus.Text = estimate ? "正在计算显存规划…" : "正在启动…";
@@ -1352,9 +1419,19 @@ namespace H3Studio
             }
             else if (canceled || rc == -1)
             {
-                result = "已取消";
-                lblStatus.Text = "已取消（断点/半成品可能留在输出目录）";
-                lblStatus.ForeColor = Color.DarkOrange;
+                if (lowMemStop)
+                {
+                    result = "已停止（可用内存不足 2 GB）";
+                    lblStatus.Text = "已自动停止：可用内存低于 2 GB，避免整机卡死（日志已保留）";
+                    lblStatus.ForeColor = Color.Firebrick;
+                    Append("=== " + result);
+                }
+                else
+                {
+                    result = "已取消";
+                    lblStatus.Text = "已取消（断点/半成品可能留在输出目录）";
+                    lblStatus.ForeColor = Color.DarkOrange;
+                }
             }
             else if (rc == 0)
             {
