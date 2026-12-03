@@ -657,6 +657,11 @@ namespace H3Studio
                 }
                 catch { }
             };
+            // 双击：名片 ⇄ 最近一次运行日志
+            txtLog.DoubleClick += delegate
+            {
+                try { if (showingAd) ShowRunLog(); else ShowAdCard(); } catch { }
+            };
             Controls.Add(txtLog);
 
             // 两张二维码并排在名片右侧（不单独加框，直接压在日志框白底上）
@@ -1316,7 +1321,7 @@ namespace H3Studio
             {
                 result = "完成";
                 if (bar.Value < 100) bar.Value = 100;
-                lblStatus.Text = "完成，用时 " + FmtSecs(secs) + "： " + j.Output;
+                lblStatus.Text = "完成，用时 " + FmtSecs(secs) + "： " + j.Output + "（双击日志框可切回名片）";
                 lblStatus.ForeColor = Color.FromArgb(20, 120, 60);
                 Append("=== 完成（" + FmtSecs(secs) + "）：" + j.Output);
                 if (!estimate) Process.Start("explorer.exe", "/select,\"" + j.Output + "\"");
@@ -1325,9 +1330,12 @@ namespace H3Studio
             {
                 result = "失败（退出码 " + rc + "）";
                 string tip = Core.SuggestFor(lastTail);
-                lblStatus.Text = result + (tip != null ? "　" + tip : "");
+                string hint = CrashHint(rc);
+                if (hint != null) tip = (tip == null ? "" : tip + "　") + hint;
+                lblStatus.Text = result + (tip != null ? "　" + tip : "") + "　（日志已保留）";
                 lblStatus.ForeColor = Color.Firebrick;
                 Append("=== " + result + (tip != null ? "　" + tip : ""));
+                Append("=== 本次日志已保留在界面上；双击日志框可切回名片。完整日志：" + runLogPath);
             }
 
             if (Program.AutoMode)
@@ -1348,8 +1356,17 @@ namespace H3Studio
                 " size=" + j.Width + "x" + j.Height + " frames=" + j.Frames + " steps=" + j.Steps +
                 " out=" + j.Output + " result=" + result);
 
-            // 跑完回到空闲态：日志框恢复品牌名片（本次日志已存 data\run-*.log）
-            ShowAdCard();
+            // 跑完不切回名片：成功要看成片路径、失败要看原因；双击日志框可手动切
+        }
+
+        // Windows 常见崩溃码翻成人话
+        static string CrashHint(int rc)
+        {
+            if (rc == -1073740791) return "h3 进程崩溃 0xC0000409：多为显卡序号/显存预算不匹配、驱动问题，或 LoRA 与当前后端不兼容";
+            if (rc == -1073741819) return "h3 进程崩溃 0xC0000005（访问冲突）：多为驱动/显存问题";
+            if (rc == -1073741515) return "缺少运行库 DLL（0xC0000135）";
+            if (rc == -1073741571) return "h3 爆栈（0xC00000FD）";
+            return null;
         }
 
         static string FmtSecs(double s)
@@ -1466,8 +1483,7 @@ namespace H3Studio
 
         void ShowAdCard()
         {
-            showingAd = true;
-            try
+            showingAd = true;            try
             {
                 txtLog.Rtf = BuildAdRtf();
                 txtLog.Select(0, 0);
@@ -1479,6 +1495,23 @@ namespace H3Studio
             {
                 try { txtLog.Text = "大圣Ai自习室　https://dashengai.pages.dev/"; } catch { }
             }
+        }
+
+        // 切回最近一次运行日志（双击日志框在名片/日志之间切）
+        void ShowRunLog()
+        {
+            showingAd = false;
+            try
+            {
+                if (picQr1 != null) picQr1.Visible = false;
+                if (picQr2 != null) picQr2.Visible = false;
+                txtLog.Clear();
+                txtLog.Font = logFont;
+                txtLog.Text = runLogBuf.ToString();
+                txtLog.Select(Math.Max(0, txtLog.TextLength - 1), 0);
+                txtLog.ScrollToCaret();
+            }
+            catch { }
         }
 
         static readonly Regex AdUrlRx = new Regex(@"https?://[^\s\u4e00-\u9fff]+", RegexOptions.Compiled);
