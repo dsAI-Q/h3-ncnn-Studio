@@ -982,7 +982,7 @@ namespace H3Studio
         void HintAspectOverride()
         {
             bool on = (tabs.SelectedTab == tabFL && chkAspectFL.Checked) || (tabs.SelectedTab == tabRef && chkAspectRef.Checked);
-            if (on) StatusWarn("已勾选「按首图比例」：开始生成时会按第一张图重算画面，手动改的宽高会被覆盖（取消勾选才按手动值）");
+            if (on) StatusWarn("已勾选「按首图比例」：宽高只决定总像素量，比例跟图走；点开始生成会按图重算（想手动定比例请取消勾选）");
         }
 
         // h3 官方基准档：832×480 / 5.17 秒(124 帧) / 50 步（模型自带 50 步调制 bank）
@@ -1842,7 +1842,8 @@ namespace H3Studio
                 "-p  提示词（FL2VA 可每段一条，界面上是「每段提示词」）",
                 "-o  输出文件：.webm 有损 / .mkv 无损",
                 "-i  关键帧或参考图，可重复（界面上用列表管理顺序）",
-                "-s  分辨率，必须是 32 的倍数",
+                "-s  分辨率，必须是 32 的倍数（界面填非 32 倍数会自动对齐）",
+                "「按首图比例」：勾上后比例跟第一张图走，宽高只决定总像素量（面积），开始生成时重算",
                 "-f  帧数（h3 固定 24 fps；界面上按「时长(秒)」输入，自动换算成帧数）",
                 "-l  采样步数（含 0），默认 50",
                 "-r  随机种子，默认 42",
