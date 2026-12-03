@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -13,14 +13,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · H3 本地生成器")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.1.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.2.0";
+        public const string Version = "0.2.1";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -377,7 +377,7 @@ namespace H3Studio
             // h3 会用 CWD 落临时权重文件，必须固定到程序目录
             try { Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory); } catch { }
 
-            bool shot = false, selftest = false, help = false;
+            bool shot = false, selftest = false, help = false, noMutex = false;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i].ToLowerInvariant();
@@ -402,6 +402,7 @@ namespace H3Studio
                 else if (a == "--shot-models" && i + 1 < args.Length) ShotModelsPath = args[++i];
                 else if (a.StartsWith("--fetch-models=")) FetchModelsMode = a.Substring("--fetch-models=".Length);
                 else if (a == "--help" || a == "-h") help = true;
+                else if (a == "--no-mutex") noMutex = true;
             }
             if (help)
             {
@@ -432,7 +433,7 @@ namespace H3Studio
             bool created;
             using (Mutex m = new Mutex(true, "H3Studio_SingleInstance_v1", out created))
             {
-                if (!created)
+                if (!created && !noMutex)
                 {
                     MessageBox.Show("程序已经在运行了。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
