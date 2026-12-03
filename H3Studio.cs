@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -12,14 +13,14 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("大圣Ai · H3 本地生成器")]
 [assembly: System.Reflection.AssemblyDescription("h3-ncnn-vulkan 桌面封装")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.2.0.0")]
 
 namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.1.0";
+        public const string Version = "0.2.0";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -357,10 +358,19 @@ namespace H3Studio
         public static List<string> RunImages = new List<string>();
         public static string AutoLogPath = null;
         public static int AutoExitCode = 0;
+        public static string FetchModelsMode = null;
+        public static string ShotModelsPath = null;
 
         [STAThread]
         static void Main(string[] args)
         {
+            // .NET Framework 4 默认不启用 TLS 1.2；魔塔/HF 的 HTTPS 必须显式开
+            try
+            {
+                ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | (SecurityProtocolType)768;
+                ServicePointManager.Expect100Continue = false;
+            }
+            catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             // 从计划任务/服务/WMI 启动时 CWD 可能是 C:\Windows\System32（不可写），
@@ -388,6 +398,9 @@ namespace H3Studio
                     foreach (string f in args[++i].Split(';')) if (f.Trim().Length > 0) RunImages.Add(f.Trim());
                 }
                 else if (a == "--auto-log" && i + 1 < args.Length) AutoLogPath = args[++i];
+                else if (a == "--fetch-models" && i + 1 < args.Length) FetchModelsMode = args[++i];
+                else if (a == "--shot-models" && i + 1 < args.Length) ShotModelsPath = args[++i];
+                else if (a.StartsWith("--fetch-models=")) FetchModelsMode = a.Substring("--fetch-models=".Length);
                 else if (a == "--help" || a == "-h") help = true;
             }
             if (help)
@@ -397,6 +410,16 @@ namespace H3Studio
                     "命令行参数：\r\n  --selftest   跑内置自检\r\n  --shot [路径] 截图\r\n  --help       本说明",
                     "关于", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
+            }
+            if (!string.IsNullOrEmpty(ShotModelsPath))
+            {
+                ShotModelDialog();
+                return;
+            }
+            if (!string.IsNullOrEmpty(FetchModelsMode))
+            {
+                int rc = FetchModels();
+                Environment.Exit(rc);
             }
             if (selftest)
             {
@@ -416,6 +439,70 @@ namespace H3Studio
                 }
                 Program.ShotMode = shot;
                 Application.Run(new MainForm());
+            }
+        }
+
+        static void ShotModelDialog()
+        {
+            ModelDownloadForm f = new ModelDownloadForm();
+            f.Show();
+            Application.DoEvents();
+            try { f.TestFetch(); } catch { }
+            Application.DoEvents();
+            for (int i = 0; i < 10; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(150); }
+            try
+            {
+                using (Bitmap bmp = new Bitmap(f.ClientSize.Width, f.ClientSize.Height))
+                {
+                    f.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                    bmp.Save(ShotModelsPath, System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            catch { }
+            f.Close();
+        }
+
+        // 只拉清单，验证网络与解析（不下模型）
+        static int FetchModels()
+        {
+            StringBuilder sb = new StringBuilder();
+            try
+            {
+                JavaScriptSerializerHelper js = new JavaScriptSerializerHelper();
+                string mode = (FetchModelsMode ?? "").ToLowerInvariant();
+                List<RepoFile> files;
+                string label;
+                if (mode == "hf")
+                {
+                    string body = ModelDownloadForm.HttpGetPublic("https://hf-mirror.com/api/models/nihui-szyl/h3-ncnn/tree/main?recursive=true");
+                    files = js.ParseHfFiles(body);
+                    label = "HuggingFace 镜像 nihui-szyl/h3-ncnn";
+                }
+                else
+                {
+                    string body = ModelDownloadForm.HttpGetPublic("https://modelscope.cn/api/v1/models/nihuisyzl/h3-ncnn/repo/files?Revision=master&Recursive=true");
+                    files = js.ParseMsFiles(body);
+                    label = "魔塔 nihuisyzl/h3-ncnn";
+                }
+                long total = 0;
+                foreach (RepoFile f in files) total += f.Size;
+                sb.AppendLine("source=" + label);
+                sb.AppendLine("files=" + files.Count);
+                sb.AppendLine("total_bytes=" + total);
+                sb.AppendLine("total_gb=" + (total / 1024.0 / 1024.0 / 1024.0).ToString("0.0"));
+                foreach (RepoFile f in files)
+                    if (f.Size > 100L * 1024 * 1024)
+                        sb.AppendLine("  " + f.Path + "  " + (f.Size / 1024.0 / 1024.0 / 1024.0).ToString("0.00") + " GB");
+                try { Console.WriteLine(sb.ToString()); } catch { }
+                try { File.WriteAllText(Path.Combine(AppInfo.DataDir, "fetch.txt"), sb.ToString(), new UTF8Encoding(false)); } catch { }
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine("ERROR " + ex.Message);
+                try { Console.WriteLine(sb.ToString()); } catch { }
+                try { File.WriteAllText(Path.Combine(AppInfo.DataDir, "fetch.txt"), sb.ToString(), new UTF8Encoding(false)); } catch { }
+                return 1;
             }
         }
 
