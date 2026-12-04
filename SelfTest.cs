@@ -139,7 +139,7 @@ namespace H3Studio
             check(a.Contains("--vram-budget 10240"), "高级：vram-budget");
             check(a.Contains("-g 0"), "高级：显卡序号");
             check(CountOf(a, "--lora ") == 2, "高级：两个 --lora");
-            check(a.Contains("--lora-scale 0.8,1.2"), "高级：lora 强度顺序");
+            check(a.Contains("--lora-scale 0.8") && !a.Contains("0.8,1.2"), "高级：多个 lora 只传一个强度（h3 不收逗号列表）");
 
             // 12) estimate 开关
             H3Job est = new H3Job();
