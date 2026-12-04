@@ -21,7 +21,7 @@ namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.4.14";
+        public const string Version = "0.4.15";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -508,11 +508,12 @@ namespace H3Studio
             if (j.Mode == "fl2va")
             {
                 int n = j.Images.Count + (string.IsNullOrEmpty(j.LastImage) ? 0 : 1);
-                if (n < 2) return "FL2VA 至少需要 2 张关键帧（或 1 张 + 末尾帧）。";
+                // h3 实测接受单张关键帧（当首帧用，尾帧自由生成）；2 张及以上才是首尾/中间关键帧
+                if (n < 1) return "FL2VA 至少需要 1 张关键帧。";
                 int segs = n - 1;
-                if (j.SegFrames.Count > 0 && j.SegFrames.Count != segs)
+                if (segs > 0 && j.SegFrames.Count > 0 && j.SegFrames.Count != segs)
                     return "每段时长要写 " + segs + " 个（" + n + " 张关键帧 = " + segs + " 段），现在写了 " + j.SegFrames.Count + " 个。";
-                if (j.SegPrompts.Count > 0 && j.SegPrompts.Count != segs)
+                if (segs > 0 && j.SegPrompts.Count > 0 && j.SegPrompts.Count != segs)
                     return "每段提示词要写 " + segs + " 行（留空则整行用共享提示词），现在写了 " + j.SegPrompts.Count + " 行。";
                 foreach (string f in j.Images) if (!File.Exists(f)) return "关键帧不存在：" + f;
                 if (!string.IsNullOrEmpty(j.LastImage) && !File.Exists(j.LastImage)) return "末尾帧不存在：" + j.LastImage;
