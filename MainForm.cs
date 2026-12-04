@@ -83,7 +83,7 @@ namespace H3Studio
         System.Windows.Forms.Timer tailTimer;
         int lastPercent = -1;
         int lowMemTicks;
-        bool lowMemStop;
+        bool lowMemWarned;
         System.Windows.Forms.Timer tickTimer;
 
         public MainForm()
@@ -289,28 +289,29 @@ namespace H3Studio
             catch { }
         }
 
-        // 运行中每秒看一次可用内存，连续 3 秒低于红线就停掉 h3，保护整机不卡死。
-        // 加载阶段（还没出进度）h3 会把约 29 GB 权重映射进内存，可用内存本来就会掉到 1~2 GB，
-        // 这时用的是 512 MB 的底线；开始出进度（真在推理）后回到 2 GB 保护。
+        // 运行中每秒看一次可用内存：只提示，不停止。
+        // h3 加载时会把几十 GB 权重映射进内存，可用内存天然只剩几百 MB，这是正常现象，
+        // 系统有页面文件顶着，不会卡死；按"低于 2 GB 就杀"会误杀正常加载。
         void CheckFreeRam()
         {
             if (proc == null || proc.HasExited) { lowMemTicks = 0; return; }
             long avail = Core.AvailPhysMB();
             if (avail < 0) return;
-            long limit = lastPercent < 0 ? 512 : Core.MinFreeRamMB;
-            if (avail < limit)
+            if (avail < 512)
             {
                 lowMemTicks++;
-                if (lowMemTicks == 1)
-                    Append("=== 警告：可用内存只剩 " + avail + " MB（红线 " + limit + " MB），连续 3 秒就自动停止");
-                if (lowMemTicks >= 3)
+                if (lowMemTicks == 3 && !lowMemWarned)
                 {
-                    lowMemStop = true;
-                    Append("=== 可用内存不足（" + avail + " MB < " + limit + " MB），已自动停止，避免整机卡死");
-                    CancelJob();
+                    lowMemWarned = true;
+                    Append("=== 提示：可用内存只剩 " + avail + " MB。h3 正在把权重映射进内存，这属于正常；"
+                         + "系统会用页面文件顶住，程序不会因此停止。如果电脑明显卡住，可以自己点「取消」。");
                 }
             }
-            else lowMemTicks = 0;
+            else
+            {
+                lowMemTicks = 0;
+                lowMemWarned = false;
+            }
         }
 
         void BuildHeader()
@@ -1551,7 +1552,7 @@ namespace H3Studio
             bar.Value = 0;
             cancelFlag = false;
             lowMemTicks = 0;
-            lowMemStop = false;
+            lowMemWarned = false;
             if (tickTimer != null) tickTimer.Start();
             SetBusy(true, estimate);
             lblStatus.Text = estimate ? "正在计算显存规划…" : "正在启动…";
@@ -1971,19 +1972,9 @@ namespace H3Studio
             }
             else if (canceled || rc == -1)
             {
-                if (lowMemStop)
-                {
-                    result = "已停止（可用内存不足 2 GB）";
-                    lblStatus.Text = "已自动停止：可用内存低于 2 GB，避免整机卡死（日志已保留）";
-                    lblStatus.ForeColor = Color.Firebrick;
-                    Append("=== " + result);
-                }
-                else
-                {
-                    result = "已取消";
-                    lblStatus.Text = "已取消（断点/半成品可能留在输出目录）";
-                    lblStatus.ForeColor = Color.DarkOrange;
-                }
+                result = "已取消";
+                lblStatus.Text = "已取消（断点/半成品可能留在输出目录）";
+                lblStatus.ForeColor = Color.DarkOrange;
             }
             else if (rc == 0)
             {
