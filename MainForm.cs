@@ -1098,16 +1098,87 @@ namespace H3Studio
             else txtOutput.Text = chosen + ext;
         }
 
+        // LoRA 目录：<h3 exe 目录>\loras。和程序放一起，换电脑整目录拷走就能用；
+        // 名字必须是纯英文——h3 走 ANSI 接口读文件，路径里有中文就报 cannot read safetensors file。
+        string LoraDir()
+        {
+            string dir = Path.Combine(Path.GetDirectoryName(txtExe.Text.Trim()) ?? AppInfo.AppDir, "loras");
+            try { Directory.CreateDirectory(dir); } catch { }
+            return dir;
+        }
+
         void AddLora()
         {
             OpenFileDialog d = new OpenFileDialog();
             d.Filter = "LoRA|*.safetensors";
             d.Multiselect = true;
             d.Title = "选择 LoRA（可多选，按顺序叠加，强度默认 1）";
+            string dir = LoraDir();
+            try { if (Directory.Exists(dir)) d.InitialDirectory = dir; } catch { }
             if (d.ShowDialog(this) != DialogResult.OK) return;
             List<string> cur = ParseLora(txtLora.Text);
-            foreach (string f in d.FileNames) cur.Add(f);
+            foreach (string f in d.FileNames) cur.Add(LoraUsablePath(f, dir));
             txtLora.Text = string.Join(" | ", cur.ToArray());
+            AutoFillStepsForLora(d.FileNames);
+        }
+
+        // 中文路径的 LoRA 复制到 loras 目录，返回能用的路径
+        string LoraUsablePath(string src, string loraDir)
+        {
+            try
+            {
+                if (!Core.HasNonAscii(src)) return src;
+                string copy = Path.Combine(loraDir, Path.GetFileName(src));
+                long srcLen = new FileInfo(src).Length;
+                if (!File.Exists(copy) || new FileInfo(copy).Length != srcLen) File.Copy(src, copy, true);
+                lblStatus.Text = "LoRA 路径含中文，已复制到 " + copy;
+                lblStatus.ForeColor = Color.FromArgb(20, 110, 60);
+                return copy;
+            }
+            catch (Exception ex)
+            {
+                lblStatus.Text = "LoRA 复制失败：" + ex.Message + "　请手动把文件放进 loras 目录";
+                lblStatus.ForeColor = Color.Firebrick;
+                return src;
+            }
+        }
+
+        // 按加速 LoRA 的文件名把步数填好：pika=4 forwards、8step=8、4step=4、2step=2
+        void AutoFillStepsForLora(string[] files)
+        {
+            try
+            {
+                foreach (string f in files)
+                {
+                    string n = Path.GetFileName(f).ToLowerInvariant();
+                    int steps = 0;
+                    if (n.Contains("pika")) steps = 5;
+                    else if (n.Contains("8step")) steps = 9;
+                    else if (n.Contains("4step")) steps = 5;
+                    else if (n.Contains("2step")) steps = 3;
+                    if (steps <= 0) continue;
+                    if ((int)numSteps.Value == steps) return;
+                    numSteps.Value = steps;
+                    lblStatus.Text = "已按加速 LoRA 把步数设为 " + steps + "（=" + (steps - 1) + " 次 forward，可手动改回）";
+                    lblStatus.ForeColor = Color.FromArgb(20, 110, 60);
+                    return;
+                }
+            }
+            catch { }
+        }
+
+        // 旧配置里存的是中文路径时，启动前自动转存到 loras 目录
+        void EnsureAsciiLora(H3Job j)
+        {
+            if (j.LoRas == null || j.LoRas.Count == 0) return;
+            string dir = null;
+            for (int i = 0; i < j.LoRas.Count; i++)
+            {
+                string p = j.LoRas[i];
+                if (!Core.HasNonAscii(p)) continue;
+                if (dir == null) dir = LoraDir();
+                j.LoRas[i] = LoraUsablePath(p, dir);
+            }
         }
 
         static List<string> ParseLora(string s)
@@ -1472,6 +1543,7 @@ namespace H3Studio
             }
             catch { }
             H3Job j = BuildJob(estimate);
+            EnsureAsciiLora(j);
             // RAM 预算填 0 = 自动：按当前可用内存留 4 GB 给系统，剩下的才给 h3（它会按这个数走磁盘分页）。
             // 直接把 0 交给 h3 会让它把可用内存吃干净，系统只剩 1~2 GB。
             if (j.RamBudget <= 0)
