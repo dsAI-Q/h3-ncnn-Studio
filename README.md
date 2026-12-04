@@ -146,6 +146,12 @@ h3-ncnn-vulkan\
 
 ## 更新记录
 
+**0.4.13**
+- 修「挂多个 LoRA 时启动失败 `invalid --lora-scale value`」：h3 的 `--lora-scale` **只收一个数值**，
+  不接受 `1,1` 这种逗号列表。现在多个 LoRA 共用一个强度，为 1 时不传、走默认值。
+- 提醒：LoRA 要和模式配对——`pika_h3_flex_ref2va` 是 **Ref2VA 专用**，
+  `pi_h3_2step_adapter` 是 **FL2VA/T2VA 专用**，别混挂。
+
 **0.4.12**
 - **LoRA 有了固定位置**：`h3-ncnn-vulkan.exe` 同级的 `loras\` 目录，换电脑整目录拷走就能用；
   「LoRA 添加…」默认打开这里
