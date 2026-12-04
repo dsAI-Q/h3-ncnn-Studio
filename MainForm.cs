@@ -72,7 +72,7 @@ namespace H3Studio
         bool showingAd = true;
 
         // 运行态
-        Process proc;
+        H3Process proc;
         int procPid = -1;
         volatile bool cancelFlag;
         DateTime startedAt;
@@ -289,21 +289,24 @@ namespace H3Studio
             catch { }
         }
 
-        // 运行中每秒看一次可用内存：连续 3 秒低于 2 GB 就停掉 h3，保护整机不卡死
+        // 运行中每秒看一次可用内存，连续 3 秒低于红线就停掉 h3，保护整机不卡死。
+        // 加载阶段（还没出进度）h3 会把约 29 GB 权重映射进内存，可用内存本来就会掉到 1~2 GB，
+        // 这时用的是 512 MB 的底线；开始出进度（真在推理）后回到 2 GB 保护。
         void CheckFreeRam()
         {
             if (proc == null || proc.HasExited) { lowMemTicks = 0; return; }
             long avail = Core.AvailPhysMB();
             if (avail < 0) return;
-            if (avail < Core.MinFreeRamMB)
+            long limit = lastPercent < 0 ? 512 : Core.MinFreeRamMB;
+            if (avail < limit)
             {
                 lowMemTicks++;
                 if (lowMemTicks == 1)
-                    Append("=== 警告：可用内存只剩 " + avail + " MB（红线 2048 MB），连续 3 秒就自动停止");
+                    Append("=== 警告：可用内存只剩 " + avail + " MB（红线 " + limit + " MB），连续 3 秒就自动停止");
                 if (lowMemTicks >= 3)
                 {
                     lowMemStop = true;
-                    Append("=== 可用内存不足（" + avail + " MB < 2048 MB），已自动停止，避免整机卡死");
+                    Append("=== 可用内存不足（" + avail + " MB < " + limit + " MB），已自动停止，避免整机卡死");
                     CancelJob();
                 }
             }
@@ -1153,6 +1156,91 @@ namespace H3Studio
             }
         }
 
+        // 把这次任务里会进命令行的路径换成 GBK 往返安全的形态（必要时 8.3 短名或复制一份）。
+        // 返回 null 表示都处理好了；否则返回要弹给用户的原因
+        string MakeArgsEncodable(H3Job j, string exePath, List<string> notes, out string exeSafe)
+        {
+            string note;
+            exeSafe = Core.ShortenIfUnsafe(exePath, out note);
+            if (exeSafe == null)
+                return "h3 程序路径含中文，而且这个盘没有 8.3 短名，命令行里会被破坏：\r\n" + exePath
+                     + "\r\n\r\n请把 h3-ncnn-vulkan.exe 放到纯英文目录再试。";
+            if (note != null) notes.Add(note);
+
+            if (!string.IsNullOrEmpty(j.ModelDir))
+            {
+                string m = Core.ShortenIfUnsafe(j.ModelDir, out note);
+                if (m == null)
+                    return "模型目录含中文，而且这个盘没有 8.3 短名，命令行里会被破坏：\r\n" + j.ModelDir
+                         + "\r\n\r\n请把模型目录改到纯英文目录（或给这个盘启用 8.3 短名）再试。";
+                if (note != null) notes.Add(note);
+                j.ModelDir = m;
+            }
+
+            for (int i = 0; i < j.Images.Count; i++)
+            {
+                string s = Core.MakePathSafe(j.Images[i], out note);
+                if (s == null) return InputPathError("图片", j.Images[i]);
+                if (note != null) notes.Add(note);
+                j.Images[i] = s;
+            }
+            if (!string.IsNullOrEmpty(j.LastImage))
+            {
+                string s = Core.MakePathSafe(j.LastImage, out note);
+                if (s == null) return InputPathError("末尾帧", j.LastImage);
+                if (note != null) notes.Add(note);
+                j.LastImage = s;
+            }
+            if (!string.IsNullOrEmpty(j.RefVideo))
+            {
+                string s = Core.MakePathSafe(j.RefVideo, out note);
+                if (s == null) return InputPathError("参考视频", j.RefVideo);
+                if (note != null) notes.Add(note);
+                j.RefVideo = s;
+            }
+            if (!string.IsNullOrEmpty(j.RefAudio))
+            {
+                string s = Core.MakePathSafe(j.RefAudio, out note);
+                if (s == null) return InputPathError("参考音频", j.RefAudio);
+                if (note != null) notes.Add(note);
+                j.RefAudio = s;
+            }
+            for (int i = 0; i < j.LoRas.Count; i++)
+            {
+                string s = Core.MakePathSafe(j.LoRas[i], out note);
+                if (s == null) return InputPathError("LoRA", j.LoRas[i]);
+                if (note != null) notes.Add(note);
+                j.LoRas[i] = s;
+            }
+
+            // 成片：h3 只能写到编码安全的路径，不安全就先写临时文件，跑完再搬
+            string outPath = string.IsNullOrEmpty(j.EncodePath) ? j.Output : j.EncodePath;
+            if (!string.IsNullOrEmpty(outPath) && !Core.IsGbkSafe(outPath))
+            {
+                string ext = ".webm";
+                if (!j.Mp4)
+                {
+                    try { ext = Path.GetExtension(j.Output); } catch { }
+                    if (string.IsNullOrEmpty(ext)) ext = ".webm";
+                }
+                string tmp = null;
+                try { tmp = Core.SafeTempFile(Path.GetDirectoryName(j.Output), ext); } catch { }
+                if (tmp == null)
+                    return "输出路径含中文，而且找不到编码安全的临时目录，命令行里会被破坏：\r\n" + j.Output
+                         + "\r\n\r\n请把输出目录改成纯英文，或先输出到默认目录再手动改名。";
+                j.EncodePath = tmp;
+                j.RelocateOutput = !j.Mp4;
+                notes.Add("输出路径在 GBK 命令行里会被破坏：h3 先写到 " + tmp + "，跑完再搬到 " + j.Output);
+            }
+            return null;
+        }
+
+        static string InputPathError(string what, string path)
+        {
+            return what + "路径含中文，而且这个盘没有 8.3 短名、复制一份也没成功，命令行里会被破坏：\r\n" + path
+                 + "\r\n\r\n请把这个文件改到纯英文目录（或给这个盘启用 8.3 短名）再试。";
+        }
+
         // 视频短边只在填了参考视频时生效，没填就置灰
         void UpdateRefVidEdgeState()
         {
@@ -1423,18 +1511,36 @@ namespace H3Studio
             refNotes.AddRange(preNotes);
             SanitizeInputImages(j, refNotes);
 
+            // 命令行编码：GBK 系统上中文参数不处理就会变成乱码，后端开参考图失败后直接 abort（0xC0000409）
+            string exeSafe;
+            string encErr = MakeArgsEncodable(j, txtExe.Text.Trim(), refNotes, out exeSafe);
+            if (encErr != null)
+            {
+                if (AutoFail(encErr)) return;
+                MessageBox.Show(this, encErr, "参数编码有问题", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
             txtOutput.Text = j.Output;
-            string line = Core.BuildArgumentLine(j);
+            int pads;
+            string line = Core.BuildArgumentLine(j, true, out pads);
+            if (pads > 0)
+                refNotes.Add("提示词里有中文：为避免命令行编码被破坏，已在 " + pads + " 处补了全角空格（后端看到的提示词会多几个空格）");
+            if (!Core.IsGbkSafeBytes(Encoding.UTF8.GetBytes(Core.Quote(exeSafe) + " " + line)))
+            {
+                string msg = "拼出来的命令行在 GBK 系统上会被破坏（编码自检没过），已取消启动。\r\n\r\n"
+                    + "多半是「额外参数」里手写了中文，请改成英文，或把相关路径改到纯英文目录。";
+                if (AutoFail(msg)) return;
+                MessageBox.Show(this, msg, "参数编码有问题", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             BeginRunLog();
             if (envLine.Length > 0) Append(envLine);
             if (j.Mp4) Append("=== 输出：MP4（h3 先生成 webm，完成后 ffmpeg 转码）");
             foreach (string n in refNotes) Append("=== " + n);
-            // 提示词里的换行会被 cmd.exe 当成命令分隔符，把整条命令行切断（日志重定向也会丢），
-            // 所以拼命令行前已经折成单行；这里告诉用户一声，免得以为提示词被吞了
+            // 提示词里的换行在拼命令行前已经折成单行（h3 的 -p 只认一段文本），这里告诉用户一声
             if (j.Prompt != null && j.Prompt.IndexOfAny(new char[] { '\r', '\n' }) >= 0)
                 Append("=== 提示词里有换行，已合并成一段（h3 的 -p 只认一段文本）");
-            if (j.Prompt != null && j.Prompt.IndexOf('"') >= 0)
-                Append("=== 提示词里有英文双引号 \"，可能把命令行提前截断；建议换成中文引号“”再试");
             Append(" ");
             Append("=== " + (estimate ? "预估显存（不跑推理）" : "开始生成") + "　" + j.ModeLabel);
             Append("=== " + txtExe.Text.Trim() + " " + line);
@@ -1452,19 +1558,16 @@ namespace H3Studio
             lblStatus.ForeColor = Color.FromArgb(20, 90, 160);
 
             string args = line;
-            string workDir = Path.GetDirectoryName(txtExe.Text.Trim());
+            string workDir = Path.GetDirectoryName(exeSafe);
             Append("=== 子进程工作目录：" + workDir + "　H3_WEIGHT_TMPDIR=" + (txtTmp == null || txtTmp.Text.Trim().Length == 0 ? "(自动)" : txtTmp.Text.Trim()));
-            // 通过 cmd 启动：某些启动环境（计划任务/服务/受限父进程）下，
-            // h3 被非控制台父进程直接拉起时无法创建临时权重文件；
-            // 交给 cmd.exe 做父进程并把输出重定向到文件，GUI 负责 tail。
             runLogPath = Path.Combine(AppInfo.DataDir, "run-" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
             runLogOffset = 0;
             runLogBuf.Length = 0;
-            string cmdLine = "/c " + Core.Quote(txtExe.Text.Trim()) + " " + args + " 1>" + Core.Quote(runLogPath) + " 2>&1";
-            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", cmdLine);
-            psi.WorkingDirectory = workDir;
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
+            // 启动方式：默认直接拉起 h3（CreateProcessA + UTF-8 字节命令行），stdout/stderr 落进 run 日志。
+            // 设 H3_USE_CMD=1 可以退回旧的 cmd 批处理方式（排障用；那条路中文参数会乱码）。
+            bool useCmd = Environment.GetEnvironmentVariable("H3_USE_CMD") == "1";
+            if (useCmd && !Core.IsGbkSafeBytes(Encoding.UTF8.GetBytes(args)))
+                Append("=== H3_USE_CMD=1 走的是旧启动方式：命令行里有中文，后端会拿到乱码并崩溃；请去掉这个环境变量");
             // 显式指定权重分页目录：不同启动方式（服务/计划任务/受限令牌）下默认临时目录可能不可写，
             // h3 会报 create weight file failed / cannot create temporary modulation bank
             string tmpRoot = txtTmp == null ? "" : txtTmp.Text.Trim();
@@ -1482,27 +1585,84 @@ namespace H3Studio
                 if (string.IsNullOrEmpty(tmpRoot)) tmpRoot = Path.Combine(AppInfo.AppDir, "tmp");
             }
             try { Directory.CreateDirectory(tmpRoot); } catch { }
-            psi.EnvironmentVariables["H3_WEIGHT_TMPDIR"] = tmpRoot;
-            psi.EnvironmentVariables["TEMP"] = tmpRoot;
-            psi.EnvironmentVariables["TMP"] = tmpRoot;
 
-            proc = new Process();
-            proc.StartInfo = psi;
+            // 启动前的现场快照（排障用）：h3 在 GUI 下崩、在脚本里不崩时，靠它对比环境差异
             try
             {
-                proc.Start();
-                procPid = proc.Id;
-                StartTail();
+                StringBuilder dbg = new StringBuilder();
+                dbg.AppendLine("file=" + exeSafe);
+                dbg.AppendLine("args_len=" + args.Length);
+                dbg.AppendLine("args=" + args);
+                dbg.AppendLine("cwd=" + workDir);
+                dbg.AppendLine("useCmd=" + useCmd);
+                dbg.AppendLine("PATH=" + (Environment.GetEnvironmentVariable("PATH") ?? ""));
+                dbg.AppendLine("TEMP=" + tmpRoot);
+                dbg.AppendLine("H3_WEIGHT_TMPDIR=" + tmpRoot);
+                dbg.AppendLine("ram_avail_mb=" + Core.AvailPhysMB());
+                int _vt = 0, _vf = 0;
+                dbg.AppendLine("vram_free=" + (QueryVram(out _vt, out _vf) ? _vf.ToString() : "?"));
+                File.WriteAllText(Path.Combine(AppInfo.DataDir, "launch-debug.txt"), dbg.ToString(), new UTF8Encoding(false));
             }
-            catch (Exception ex)
+            catch { }
+
+            string launchErr = null;
+            if (useCmd)
             {
-                Append("=== 启动失败：" + ex.Message);
+                // 旧退路：整条命令写进 .cmd 让 cmd.exe 从文件执行，日志由批处理自己重定向
+                string batPath = Path.ChangeExtension(runLogPath, ".cmd");
+                try
+                {
+                    StringBuilder b = new StringBuilder();
+                    b.Append("@echo off\r\n");
+                    b.Append("\"").Append(exeSafe).Append("\" ").Append(args)
+                     .Append(" 1>").Append(Core.Quote(runLogPath)).Append(" 2>&1\r\n");
+                    File.WriteAllText(batPath, b.ToString(), Encoding.Default);
+                    string pT = Environment.GetEnvironmentVariable("TEMP");
+                    string pT2 = Environment.GetEnvironmentVariable("TMP");
+                    string pW = Environment.GetEnvironmentVariable("H3_WEIGHT_TMPDIR");
+                    Environment.SetEnvironmentVariable("TEMP", tmpRoot);
+                    Environment.SetEnvironmentVariable("TMP", tmpRoot);
+                    Environment.SetEnvironmentVariable("H3_WEIGHT_TMPDIR", tmpRoot);
+                    try { proc = H3Launcher.StartCmd(batPath, workDir, out launchErr); }
+                    finally
+                    {
+                        Environment.SetEnvironmentVariable("TEMP", pT);
+                        Environment.SetEnvironmentVariable("TMP", pT2);
+                        Environment.SetEnvironmentVariable("H3_WEIGHT_TMPDIR", pW);
+                    }
+                }
+                catch (Exception ex) { launchErr = "写不了批处理 " + batPath + "：" + ex.Message; }
+            }
+            else
+            {
+                // 直接拉起：先把权重分页目录设进本进程环境（子进程继承），启动完再还原
+                string pT = Environment.GetEnvironmentVariable("TEMP");
+                string pT2 = Environment.GetEnvironmentVariable("TMP");
+                string pW = Environment.GetEnvironmentVariable("H3_WEIGHT_TMPDIR");
+                try
+                {
+                    Environment.SetEnvironmentVariable("TEMP", tmpRoot);
+                    Environment.SetEnvironmentVariable("TMP", tmpRoot);
+                    Environment.SetEnvironmentVariable("H3_WEIGHT_TMPDIR", tmpRoot);
+                    proc = H3Launcher.Start(exeSafe, args, workDir, runLogPath, out launchErr);
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable("TEMP", pT);
+                    Environment.SetEnvironmentVariable("TMP", pT2);
+                    Environment.SetEnvironmentVariable("H3_WEIGHT_TMPDIR", pW);
+                }
+            }
+            if (proc == null)
+            {
+                Append("=== 启动失败：" + launchErr);
                 SetBusy(false, estimate);
-                lblStatus.Text = "启动失败：" + ex.Message;
+                lblStatus.Text = "启动失败：" + launchErr;
                 lblStatus.ForeColor = Color.Firebrick;
-                proc = null;
                 return;
             }
+            procPid = proc.Id;
+            StartTail();
 
             Thread t = new Thread(delegate()
             {
@@ -1523,6 +1683,7 @@ namespace H3Studio
                 int rc = -1;
                 try { rc = proc.ExitCode; } catch { }
                 if (rc == 0 && j.Mp4 && !estimate) rc = TranscodeMp4(j);
+                else if (rc == 0 && j.RelocateOutput && !estimate) RelocateOutput(j);
                 FinishJob(rc, estimate, j);
             });
             t.IsBackground = true;
@@ -1697,6 +1858,26 @@ namespace H3Studio
             catch { }
         }
 
+        // 输出路径在命令行里编码不安全时，h3 写的是临时文件：跑完搬到用户指定的位置
+        void RelocateOutput(H3Job j)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(j.EncodePath) || !File.Exists(j.EncodePath)) return;
+                string dir = Path.GetDirectoryName(j.Output);
+                if (!string.IsNullOrEmpty(dir)) directoryEnsure(dir);
+                if (File.Exists(j.Output)) File.Delete(j.Output);
+                try { File.Move(j.EncodePath, j.Output); }
+                catch { File.Copy(j.EncodePath, j.Output, true); File.Delete(j.EncodePath); }
+                UiPost(delegate { Append("=== 成片已搬到：" + j.Output); });
+            }
+            catch (Exception ex)
+            {
+                UiPost(delegate { Append("=== 搬到 " + j.Output + " 失败：" + ex.Message + "（成片仍在 " + j.EncodePath + "）"); });
+                j.Output = j.EncodePath;
+            }
+        }
+
         // h3 只会 .webm/.mkv；MP4 = 跑完用 ffmpeg 转 H.264/AAC。返回 0 表示整条任务可以算成功
         int TranscodeMp4(H3Job j)
         {
@@ -1778,6 +1959,7 @@ namespace H3Studio
             SetBusy(false, estimate);
             if (tickTimer != null) tickTimer.Stop();
             bool canceled = cancelFlag;
+            if (proc != null) { try { proc.Close(); } catch { } }
             proc = null; procPid = -1; cancelFlag = false;
 
             string result;
@@ -1810,7 +1992,7 @@ namespace H3Studio
                 lblStatus.Text = "完成，用时 " + FmtSecs(secs) + "： " + j.Output + "（双击日志框可切回名片）";
                 lblStatus.ForeColor = Color.FromArgb(20, 120, 60);
                 Append("=== 完成（" + FmtSecs(secs) + "）：" + j.Output);
-                if (!estimate) Process.Start("explorer.exe", "/select,\"" + j.Output + "\"");
+                if (!estimate && !Program.AutoMode) Process.Start("explorer.exe", "/select,\"" + j.Output + "\"");
             }
             else
             {
@@ -1833,14 +2015,14 @@ namespace H3Studio
                 try { noOut = !File.Exists(runLogPath) || new FileInfo(runLogPath).Length == 0; }
                 catch { }
                 if (noOut)
-                    Append("=== 没收到 h3 的任何输出（日志文件也没生成）：这条命令行没被 cmd 正确执行。"
-                         + "多半是提示词里有换行或未转义的特殊字符（< > | & ^ %）。"
-                         + "提示词的换行已自动合并，若仍失败请把提示词里的 < > | & ^ % 去掉或换成全角再试。");
-                // 连模型都没开始加载就崩：h3 在内存规划阶段直接 abort，基本都是资源不够
+                    Append("=== 没收到 h3 的任何输出：它连第一行日志都没打出来就退了。"
+                         + "先看上面的完整命令行和日志文件 " + runLogPath + "；"
+                         + "如果命令行里有中文路径/提示词，多半是编码问题（把路径改到纯英文目录再试）。");
+                // 连模型都没开始加载就崩：h3 在读参数、开参考图阶段直接 abort
                 if (rc == -1073740791 && !LogHasPhrase(runLogPath, "loading"))
-                    Append("=== 这次在加载模型之前就崩了：多半是内存/显存不够。"
-                         + "先关掉浏览器等占内存的程序（这个分辨率+时长峰值要 30 GB 以上），"
-                         + "或把分辨率/时长调小、显存预算调低再试。");
+                    Append("=== 这次在加载模型之前就崩了（0xC0000409）："
+                         + "最常见的是命令行里的中文路径/提示词被系统按 GBK 传给后端（h3 打开参考图失败就 abort）；"
+                         + "纯英文参数下才考虑内存/显存不够 —— 先关掉占内存的程序，或把分辨率/时长调小、显存预算调低再试。");
             }
 
             if (Program.AutoMode)
@@ -1867,7 +2049,7 @@ namespace H3Studio
         // Windows 常见崩溃码翻成人话
         static string CrashHint(int rc)
         {
-            if (rc == -1073740791) return "h3 进程崩溃 0xC0000409：多为显卡序号/显存预算不匹配、驱动问题，或 LoRA 与当前后端不兼容；核显（AMD/Intel）上跑基本必崩，用 0 号独显";
+            if (rc == -1073740791) return "h3 进程崩溃 0xC0000409：命令行里有中文路径/提示词时最常见（被系统按 GBK 传给后端）；纯英文参数下才考虑显卡序号/显存预算、驱动或 LoRA 兼容性";
             if (rc == -1073741819) return "h3 进程崩溃 0xC0000005（访问冲突）：多为驱动/显存问题";
             if (rc == -1073741515) return "缺少运行库 DLL（0xC0000135）";
             if (rc == -1073741571) return "h3 爆栈（0xC00000FD）";
@@ -2217,6 +2399,7 @@ namespace H3Studio
             if (Program.RunOptions.TryGetValue("h", out v)) { int n; if (int.TryParse(v, out n)) numH.Value = Clamp(numH, n); }
             if (Program.RunOptions.TryGetValue("seed", out v)) { int n; if (int.TryParse(v, out n)) numSeed.Value = Clamp(numSeed, n); }
             if (Program.RunOptions.TryGetValue("vram", out v)) { int n; if (int.TryParse(v, out n)) numVram.Value = Clamp(numVram, n); }
+            if (Program.RunOptions.TryGetValue("ram", out v)) { int n; if (int.TryParse(v, out n)) numRam.Value = Clamp(numRam, n); }
 
             string mode = "t2va";
             Program.RunOptions.TryGetValue("mode", out mode);
@@ -2296,7 +2479,7 @@ namespace H3Studio
             if (Program.AutoMode)
             {
                 Append("=== 自动跑模式（--run）：与点「开始生成」同一条路径");
-                BeginInvoke(new Action(delegate { StartJob(false); }));
+                BeginInvoke(new Action(delegate { StartJob(Program.RunEstimate); }));
                 return;
             }
             if (Program.ShotMode)
