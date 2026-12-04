@@ -172,6 +172,18 @@ namespace H3Studio
             System.Drawing.Rectangle narrow = MainForm.StretchRect(log0, MainForm.StretchMode.W, -2000, 0);
             check(narrow.Width == 40, "拉伸：窗口被压小时宽度有下限保护");
 
+            // 16) 提示词换行必须折成单行：换行会把 cmd 命令行切断，末尾的日志重定向跟着丢失
+            check(Core.FlattenPrompt("a\r\n\r\nb") == "a b", "提示词：空行折叠成单空格");
+            check(Core.FlattenPrompt("  a  \n  b  ") == "a b", "提示词：行首尾空白去掉");
+            check(Core.FlattenPrompt("a b") == "a b", "提示词：单行原样返回");
+            H3Job mlJob = new H3Job();
+            mlJob.Mode = "t2va"; mlJob.Prompt = "line1\nline2";
+            mlJob.Width = 384; mlJob.Height = 256; mlJob.Frames = 56;
+            mlJob.Output = @"E:\o\a.webm";
+            string mlLine = Core.BuildArgumentLine(mlJob);
+            check(mlLine.IndexOf('\n') < 0 && mlLine.IndexOf('\r') < 0, "提示词：拼出的命令行里没有换行");
+            check(mlLine.Contains("line1 line2"), "提示词：多行合并成一段");
+
             if (log != null) log("---- 自检结束：失败 " + fail + " 项 ----");
             return fail;
         }
