@@ -1776,11 +1776,48 @@ namespace H3Studio
 
         void SetDefaultOutput(H3Job j)
         {
-            if (!string.IsNullOrEmpty(j.Output)) return;
+            // 已有输出路径：如果它是我们自己生成的默认名（h3_<模式>_HHmmss.ext），
+            // 每次开始都换成新时间戳 + 新目录，避免把上一次的成品覆盖掉；
+            // 用户手动改过的名字保持不动。最后再兜一层：文件已存在就自动加 _2、_3。
+            if (!string.IsNullOrEmpty(j.Output) && !IsAutoOutputName(j.Output))
+            {
+                j.Output = AvoidOverwrite(j.Output);
+                return;
+            }
             string dir = Path.Combine(Core.SafeOutputRoot(), DateTime.Now.ToString("yyyyMMdd_HHmm"));
             string ext = j.Mp4 ? ".mp4" : "." + j.Format;
             directoryEnsure(dir);
-            j.Output = Path.Combine(dir, "h3_" + j.Mode + "_" + DateTime.Now.ToString("HHmmss") + ext);
+            j.Output = AvoidOverwrite(Path.Combine(dir, "h3_" + j.Mode + "_" + DateTime.Now.ToString("HHmmss") + ext));
+        }
+
+        // 形状像 "h3_ref2va_141450" 的就是自动生成的默认名
+        internal static bool IsAutoOutputName(string path)
+        {
+            try
+            {
+                string n = Path.GetFileNameWithoutExtension(path);
+                return Regex.IsMatch(n, @"^h3_(t2va|fl2va|ref2va)_\d{6}$");
+            }
+            catch { return false; }
+        }
+
+        // 目标文件已存在时自动加 _2、_3…，宁可多个文件也不覆盖
+        internal static string AvoidOverwrite(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return path;
+                string dir = Path.GetDirectoryName(path);
+                string name = Path.GetFileNameWithoutExtension(path);
+                string ext = Path.GetExtension(path);
+                for (int i = 2; i < 1000; i++)
+                {
+                    string cand = Path.Combine(dir, name + "_" + i + ext);
+                    if (!File.Exists(cand)) return cand;
+                }
+            }
+            catch { }
+            return path;
         }
 
         static void directoryEnsure(string d)
