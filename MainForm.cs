@@ -50,7 +50,10 @@ namespace H3Studio
         TextBox txtOutput;
         Button btnPickOutput, btnStart, btnCancel, btnEstimate, btnCopyCmd, btnHelp, btnOpenOut;
         Label lblStatus;
-        Label lblFps;
+        Label lblFps, lblVramFree, lblHwInfo;
+        System.Windows.Forms.Timer hwTimer;
+        int lastVramTotal, lastVramFree;
+        float uiScale = 1f;
         ToolTip tip;
         ProgressBar bar;
         RichTextBox txtLog;
@@ -102,8 +105,112 @@ namespace H3Studio
                 CheckFreeRam();
             };
             ShowAdCard();
-            long ram = Core.AvailPhysMB();
-            if (ram > 0) lblStatus.Text = "就绪　可用内存 " + (ram / 1024.0).ToString("0.0") + " GB（低于 2 GB 会拒绝开始 / 自动停止）";
+            lblStatus.Text = "就绪";
+            RefreshHwInfo(true);
+            hwTimer = new System.Windows.Forms.Timer();
+            hwTimer.Interval = 3000;
+            hwTimer.Tick += delegate { RefreshHwInfo(false); };
+            hwTimer.Start();
+        }
+
+        // 实时显示可用/总内存 + 显存空闲/总量（定时器每 3 秒刷一次内存）
+        void RefreshHwInfo(bool withVram)
+        {
+            try
+            {
+                long avail = Core.AvailPhysMB();
+                long total = Core.TotalPhysMB();
+                string ram = avail > 0 && total > 0
+                    ? "内存 " + (avail / 1024.0).ToString("0.0") + "/" + (total / 1024.0).ToString("0.0") + " GB"
+                    : "内存 -";
+                if (withVram)
+                {
+                    int t, f;
+                    if (QueryVram(out t, out f))
+                    {
+                        lastVramTotal = t; lastVramFree = f;
+                    }
+                }
+                string vram = lastVramTotal > 0
+                    ? "　显存 " + lastVramFree + "/" + lastVramTotal + " MiB"
+                    : "";
+                if (lblHwInfo != null) lblHwInfo.Text = ram + vram;
+                if (lblVramFree != null && lastVramTotal > 0)
+                    lblVramFree.Text = "空闲 " + lastVramFree;
+            }
+            catch { }
+        }
+
+        // 读 nvidia-smi，拿到总显存/空闲显存（多卡时按「显卡序号」挑，-1/越界就用第 0 张）
+        bool QueryVram(out int total, out int free)
+        {
+            total = 0; free = 0;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("nvidia-smi",
+                    "--query-gpu=index,memory.total,memory.free --format=csv,noheader,nounits");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
+                {
+                    string outp = p.StandardOutput.ReadToEnd();
+                    try { p.WaitForExit(6000); } catch { }
+                    if (outp.Trim().Length == 0) return false;
+                    int want = numDevice == null ? 0 : (int)numDevice.Value;
+                    int firstT = -1, firstF = -1;
+                    foreach (string line in outp.Split('\n'))
+                    {
+                        string ln = line.Trim();
+                        if (ln.Length == 0) continue;
+                        string[] a = ln.Split(',');
+                        int idx, t, f;
+                        if (a.Length < 3) continue;
+                        if (!int.TryParse(a[0].Trim(), out idx)) continue;
+                        if (!int.TryParse(a[1].Trim(), out t)) continue;
+                        if (!int.TryParse(a[2].Trim(), out f)) continue;
+                        if (firstT < 0) { firstT = t; firstF = f; }
+                        if (idx == want) { total = t; free = f; return true; }
+                    }
+                    if (firstT > 0) { total = firstT; free = firstF; return true; }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            FitToScreen();
+        }
+
+        // 屏幕装不下就整体缩小（1080p 笔记本常见 125% 缩放），保证底部日志框完整可见
+        void FitToScreen()
+        {
+            try
+            {
+                float force = 0f;
+                string env = Environment.GetEnvironmentVariable("H3_TEST_FIT");
+                if (!string.IsNullOrEmpty(env)) float.TryParse(env, NumberStyles.Float, CultureInfo.InvariantCulture, out force);
+                Rectangle wa = Screen.FromControl(this).WorkingArea;
+                float f;
+                if (force > 0f) f = force;
+                else
+                {
+                    if (Height + 16 <= wa.Height && Width + 16 <= wa.Width) return;
+                    f = Math.Min(1f, Math.Min((float)(wa.Height - 16) / Height, (float)(wa.Width - 16) / Width));
+                }
+                if (f >= 0.99f) return;
+                if (f < 0.6f) f = 0.6f;
+                uiScale = f;
+                Scale(new SizeF(f, f));
+                ClientSize = new Size((int)(1020 * f), (int)(900 * f));
+                MinimumSize = new Size((int)(1020 * f), (int)(900 * f));
+                ShowAdCard();   // 名片字体跟着缩放，别让底部日志框截掉
+            }
+            catch { }
         }
 
         // 运行中每秒看一次可用内存：连续 3 秒低于 2 GB 就停掉 h3，保护整机不卡死
@@ -468,8 +575,8 @@ namespace H3Studio
             g.Controls.Add(MkLabel("显存预算", 380, 62));
             numVram = MkNum(450, 60, 90, 0, 131072, 256, 14336);
             numVram.Name = "vram"; g.Controls.Add(numVram);
-            Label vrHint = MkLabel("16GB 卡用 14336", 548, 62);
-            vrHint.ForeColor = Color.Firebrick; g.Controls.Add(vrHint);
+            lblVramFree = MkLabel("", 548, 62);
+            lblVramFree.ForeColor = Color.Firebrick; g.Controls.Add(lblVramFree);
 
             g.Controls.Add(MkLabel("rough", 700, 62));
             cboRough = new ComboBox();
@@ -680,13 +787,19 @@ namespace H3Studio
 
             lblStatus = new Label();
             lblStatus.Name = "status";
-            lblStatus.SetBounds(12, 660, 996, 20);
+            lblStatus.SetBounds(12, 660, 600, 20);
+            lblHwInfo = new Label();
+            lblHwInfo.SetBounds(620, 681, 388, 18);
+            lblHwInfo.TextAlign = ContentAlignment.MiddleRight;
+            lblHwInfo.ForeColor = Color.Gray;
+            lblHwInfo.Font = new Font("Microsoft YaHei UI", 8f);
+            Controls.Add(lblHwInfo);
             lblStatus.Text = "就绪";
             lblStatus.ForeColor = Color.FromArgb(20, 90, 160);
             Controls.Add(lblStatus);
 
             bar = new ProgressBar();
-            bar.SetBounds(12, 682, 996, 14);
+            bar.SetBounds(12, 682, 600, 14);
             bar.Minimum = 0; bar.Maximum = 100;
             Controls.Add(bar);
 
@@ -1680,28 +1793,34 @@ namespace H3Studio
         }
 
         // 名片直接写进日志框：文字可复制，URL 蓝字下划线、可点开
+        // uiScale<1 时（屏幕小、整体缩放过）字号和行距一起缩小，保证整张名片都在框里
         string BuildAdRtf()
         {
             StringBuilder sb = new StringBuilder();
+            int fs = Math.Max(10, (int)Math.Round(16 * uiScale));
+            int fsT = Math.Max(12, (int)Math.Round(18 * uiScale));
+            int fsB = Math.Max(13, (int)Math.Round(20 * uiScale));
+            int sl = Math.Max(150, (int)Math.Round(230 * uiScale));
+            string sls = @"\sl-" + sl + @"\slmult0";
             sb.Append(@"{\rtf1\ansi\ansicpg936\deff0");
             sb.Append(@"{\fonttbl{\f0\fnil\fcharset134 Microsoft YaHei UI;}}");
             sb.Append(@"{\colortbl;\red38\green52\blue60;\red0\green90\blue186;\red176\green32\blue32;\red110\green120\blue120;}");
-            sb.Append(@"\viewkind4\uc1\pard\f0\fs18 ");
-            sb.Append(@"\b\fs20 大圣Ai学习基地\b0\fs18\cf1  · 大圣Ai自习室\cf0\par ");
-            AddAdLinkLine(sb, "大圣Ai-BLOG：", "https://dashengai.pages.dev/");
-            AddAdLinkLine(sb, "油管频道：", "https://youtu.be/p0uEXwDDAeI");
-            AddAdLinkLine(sb, "UP主B站：", "https://space.bilibili.com/2083795366");
-            AddAdLinkLine(sb, "电报Telegram：", "https://t.me/xiaozcomfyui");
-            AddAdLinkLine(sb, "X推特：", "https://x.com/dashengai_comfy");
-            sb.Append(@"\pard\f0\fs16\cf1 公众号：大时代Ai　QQ学习群：1051067251\cf0\par ");
-            AddAdLinkLine(sb, "更多工作流：", "https://docs.qq.com/doc/p/425ff71f35534e92d83b857d6a2b576f147a3215");
-            sb.Append(@"\pard\f0\fs16\cf3 商务微信：qrock168　（右侧扫码：QQ群 / ComfyUI 招生）\cf0\par }");
+            sb.Append(@"\viewkind4\uc1\pard\f0\fs" + fsT + " ");
+            sb.Append(@"\b\fs" + fsB + @" 大圣Ai学习基地\b0\fs" + fsT + @"\cf1  · 大圣Ai自习室\cf0\par ");
+            AddAdLinkLine(sb, "大圣Ai-BLOG：", "https://dashengai.pages.dev/", fs, sls);
+            AddAdLinkLine(sb, "油管频道：", "https://youtu.be/p0uEXwDDAeI", fs, sls);
+            AddAdLinkLine(sb, "UP主B站：", "https://space.bilibili.com/2083795366", fs, sls);
+            AddAdLinkLine(sb, "电报Telegram：", "https://t.me/xiaozcomfyui", fs, sls);
+            AddAdLinkLine(sb, "X推特：", "https://x.com/dashengai_comfy", fs, sls);
+            sb.Append(@"\pard\f0\fs" + fs + sls + @"\cf1 公众号：大时代Ai　QQ学习群：1051067251\cf0\par ");
+            AddAdLinkLine(sb, "更多工作流：", "https://docs.qq.com/doc/p/425ff71f35534e92d83b857d6a2b576f147a3215", fs, sls);
+            sb.Append(@"\pard\f0\fs" + fs + sls + @"\cf3 商务微信：qrock168　（右侧扫码：QQ群 / ComfyUI 招生）\cf0\par }");
             return sb.ToString();
         }
 
-        static void AddAdLinkLine(StringBuilder sb, string label, string url)
+        static void AddAdLinkLine(StringBuilder sb, string label, string url, int fs, string sls)
         {
-            sb.Append(@"\pard\f0\fs16\cf1 ");
+            sb.Append(@"\pard\f0\fs" + fs + sls + @"\cf1 ");
             sb.Append(RtfText(label));
             sb.Append(@"{\cf2\ul ").Append(RtfText(url)).Append(@"}\ul0\cf0\par ");
         }
