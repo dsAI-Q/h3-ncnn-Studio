@@ -1411,6 +1411,12 @@ namespace H3Studio
             if (envLine.Length > 0) Append(envLine);
             if (j.Mp4) Append("=== 输出：MP4（h3 先生成 webm，完成后 ffmpeg 转码）");
             foreach (string n in refNotes) Append("=== " + n);
+            // 提示词里的换行会被 cmd.exe 当成命令分隔符，把整条命令行切断（日志重定向也会丢），
+            // 所以拼命令行前已经折成单行；这里告诉用户一声，免得以为提示词被吞了
+            if (j.Prompt != null && j.Prompt.IndexOfAny(new char[] { '\r', '\n' }) >= 0)
+                Append("=== 提示词里有换行，已合并成一段（h3 的 -p 只认一段文本）");
+            if (j.Prompt != null && j.Prompt.IndexOf('"') >= 0)
+                Append("=== 提示词里有英文双引号 \"，可能把命令行提前截断；建议换成中文引号“”再试");
             Append(" ");
             Append("=== " + (estimate ? "预估显存（不跑推理）" : "开始生成") + "　" + j.ModeLabel);
             Append("=== " + txtExe.Text.Trim() + " " + line);
@@ -1793,6 +1799,14 @@ namespace H3Studio
                 lblStatus.ForeColor = Color.Firebrick;
                 Append("=== " + result + (tip != null ? "　" + tip : ""));
                 Append("=== 本次日志已保留在界面上；双击日志框可切回名片。完整日志：" + runLogPath);
+                // h3 一个字都没吐出来，且日志文件也没生成 → 命令行根本没执行成功（cmd 解析失败）
+                bool noOut = true;
+                try { noOut = !File.Exists(runLogPath) || new FileInfo(runLogPath).Length == 0; }
+                catch { }
+                if (noOut)
+                    Append("=== 没收到 h3 的任何输出（日志文件也没生成）：这条命令行没被 cmd 正确执行。"
+                         + "多半是提示词里有换行或未转义的特殊字符（< > | & ^ %）。"
+                         + "提示词的换行已自动合并，若仍失败请把提示词里的 < > | & ^ % 去掉或换成全角再试。");
             }
 
             if (Program.AutoMode)
