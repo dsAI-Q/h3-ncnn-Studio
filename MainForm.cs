@@ -730,7 +730,7 @@ namespace H3Studio
             txtLora.SetBounds(84, 136, 600, 24);
             txtLora.ReadOnly = true;
             g.Controls.Add(txtLora);
-            btnLora = new Button(); btnLora.Text = "添加…"; btnLora.SetBounds(690, 135, 70, 26);
+            btnLora = new Button(); btnLora.Text = "选择…"; btnLora.SetBounds(690, 135, 70, 26);
             btnLora.Click += delegate { AddLora(); };
             g.Controls.Add(btnLora);
             btnLoraClear = new Button(); btnLoraClear.Text = "清空"; btnLoraClear.SetBounds(766, 135, 60, 26);
@@ -1112,11 +1112,13 @@ namespace H3Studio
             OpenFileDialog d = new OpenFileDialog();
             d.Filter = "LoRA|*.safetensors";
             d.Multiselect = true;
-            d.Title = "选择 LoRA（可多选，按顺序叠加，强度默认 1）";
+            d.Title = "选择 LoRA（会替换当前选择；要叠加多个请一次多选）";
             string dir = LoraDir();
             try { if (Directory.Exists(dir)) d.InitialDirectory = dir; } catch { }
             if (d.ShowDialog(this) != DialogResult.OK) return;
-            List<string> cur = ParseLora(txtLora.Text);
+            // 替换而不是追加：选什么就是什么（要挂多个就在对话框里多选）。
+            // 旧版是追加，用户"换一个 LoRA"时旧的一直留着，结果变成两个 LoRA 一起挂。
+            List<string> cur = new List<string>();
             foreach (string f in d.FileNames) cur.Add(LoraUsablePath(f, dir));
             txtLora.Text = string.Join(" | ", cur.ToArray());
             AutoFillStepsForLora(d.FileNames);
