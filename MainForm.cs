@@ -325,7 +325,7 @@ namespace H3Studio
             title.Text = "大圣Ai · h3-ncnn-Studio";
             title.ForeColor = Color.White;
             title.Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
-            title.SetBounds(14, 6, 520, 30);
+            title.SetBounds(14, 6, 480, 30);
             head.Controls.Add(title);
 
             Label sub = new Label();
@@ -335,15 +335,31 @@ namespace H3Studio
             head.Controls.Add(sub);
 
             Label l = new Label();
-            l.Text = "程序";
+            l.Text = "程序路径";
             l.ForeColor = Color.FromArgb(200, 235, 235);
-            l.SetBounds(520, 8, 40, 20);
+            l.SetBounds(496, 8, 62, 20);
             head.Controls.Add(l);
 
             txtExe = new TextBox();
             txtExe.SetBounds(560, 5, 330, 24);
             txtExe.Text = AppInfo.DefaultH3Exe;
             txtExe.TextChanged += delegate { RefreshExeState(); };
+            // 点进来就全选，直接粘贴新路径即可替换
+            txtExe.Enter += delegate { txtExe.SelectAll(); };
+            // 把 exe 或它所在的文件夹直接拖进来
+            txtExe.AllowDrop = true;
+            txtExe.DragEnter += delegate(object s, DragEventArgs e)
+            {
+                e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            };
+            txtExe.DragDrop += delegate(object s, DragEventArgs e)
+            {
+                string[] fs = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (fs == null || fs.Length == 0) return;
+                AcceptExePath(fs[0]);
+            };
+            // 离开时如果是文件夹，自动补上 exe 文件名
+            txtExe.LostFocus += delegate { AcceptExePath(txtExe.Text); };
             head.Controls.Add(txtExe);
 
             btnPickExe = new Button();
@@ -973,22 +989,77 @@ namespace H3Studio
         }
 
         // ---------------- 文件选择 ----------------
+        /// <summary>接受一个文件或文件夹路径：是文件夹就自动找里面的 h3-ncnn-vulkan.exe。</summary>
+        void AcceptExePath(string raw)
+        {
+            if (txtExe == null) return;
+            string p = (raw ?? "").Trim().Trim('"');
+            if (p.Length == 0) return;
+            if (Directory.Exists(p))
+            {
+                string exe = Path.Combine(p, "h3-ncnn-vulkan.exe");
+                if (File.Exists(exe)) p = exe;
+                else
+                {
+                    // 文件夹里没有同名程序：把完整的候选路径填进去，让状态行报「找不到」
+                    p = exe;
+                }
+            }
+            if (p != txtExe.Text) txtExe.Text = p;
+            RefreshExeState();
+        }
+
         void PickExe()
         {
+            // 「选择」按钮给两个入口：选 exe 文件，或直接选程序所在文件夹
+            ContextMenuStrip m = new ContextMenuStrip();
+            m.ShowImageMargin = false;
+            ToolStripMenuItem itFile = new ToolStripMenuItem("选择 h3-ncnn-vulkan.exe 文件…");
+            itFile.Click += delegate { PickExeFile(); };
+            ToolStripMenuItem itDir = new ToolStripMenuItem("选择程序所在文件夹…");
+            itDir.Click += delegate { PickExeFolder(); };
+            m.Items.Add(itFile);
+            m.Items.Add(itDir);
+            m.Show(btnPickExe, new Point(0, btnPickExe.Height));
+        }
+
+        void PickExeFile()
+        {
             OpenFileDialog d = new OpenFileDialog();
-            d.Filter = "程序|h3-ncnn-vulkan.exe|可执行文件|*.exe";
+            d.Filter = "h3 程序|h3-ncnn-vulkan.exe|可执行文件|*.exe";
             d.Title = "选择 h3-ncnn-vulkan.exe";
             try { d.InitialDirectory = Path.GetDirectoryName(txtExe.Text); } catch { }
             if (d.ShowDialog(this) == DialogResult.OK) { txtExe.Text = d.FileName; RefreshExeState(); }
         }
 
+        void PickExeFolder()
+        {
+            FolderBrowserDialog d = new FolderBrowserDialog();
+            d.Description = "选择 h3-ncnn-vulkan.exe 所在的文件夹，会自动找里面的程序";
+            d.ShowNewFolderButton = false;
+            try { d.SelectedPath = Path.GetDirectoryName(txtExe.Text.Trim()); } catch { }
+            if (d.ShowDialog(this) != DialogResult.OK) return;
+            string exe = Path.Combine(d.SelectedPath, "h3-ncnn-vulkan.exe");
+            txtExe.Text = exe;
+            RefreshExeState();
+            if (!File.Exists(exe))
+                MessageBox.Show(this, "这个文件夹里没有 h3-ncnn-vulkan.exe：\r\n" + d.SelectedPath
+                    + "\r\n\r\n请确认选的是程序所在的那一层文件夹。", "没找到程序");
+        }
+
         void RefreshExeState()
         {
             if (lblExeState == null) return;
-            string exe = txtExe.Text.Trim();
+            string exe = (txtExe.Text ?? "").Trim().Trim('"');
+            if (Directory.Exists(exe))
+            {
+                lblExeState.Text = "这是文件夹，要指到里面的 h3-ncnn-vulkan.exe；可直接粘贴完整路径，或点「选择」→ 选程序所在文件夹";
+                lblExeState.ForeColor = Color.FromArgb(255, 210, 120);
+                return;
+            }
             if (!File.Exists(exe))
             {
-                lblExeState.Text = "程序不存在，请重新选择";
+                lblExeState.Text = "程序不存在，请重新选择（也可以直接粘贴路径，或把 exe 拖进框里）";
                 lblExeState.ForeColor = Color.FromArgb(255, 190, 190);
                 return;
             }
