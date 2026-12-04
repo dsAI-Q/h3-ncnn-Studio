@@ -21,7 +21,7 @@ namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.4.8";
+        public const string Version = "0.4.9";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -60,6 +60,7 @@ namespace H3Studio
         public string Format = "webm";
         public bool Mp4 = false;          // 生成 .webm 后用 ffmpeg 转 .mp4
         public string EncodePath = "";    // mp4 模式下 h3 实际写出的临时 webm
+        public bool RelocateOutput = false; // 输出路径编码不安全：h3 写临时文件，跑完再搬到 j.Output
 
         public List<string> Images = new List<string>();
         public string LastImage = "";
@@ -134,11 +135,32 @@ namespace H3Studio
             return "\"" + s.Replace("\"", "\\\"") + "\"";
         }
 
+        // 提示词：先折行，真正启动时再补全角空格，最后按需加引号
+        static string QuotePrompt(string s, bool gbkSafe, ref int pads)
+        {
+            string t = FlattenPrompt(s);
+            if (gbkSafe)
+            {
+                int k;
+                t = PadPromptForGbk(t, out k);
+                pads += k;
+            }
+            return Quote(t);
+        }
         public static string BuildArgumentLine(H3Job j)
         {
+            int pads;
+            return BuildArgumentLine(j, false, out pads);
+        }
+
+        // gbkSafePrompts=true：真正启动后端时用，把提示词补成 GBK 往返安全的形态（pads = 补了几处全角空格）。
+        // 「复制命令行」和自检用默认的不补版本
+        public static string BuildArgumentLine(H3Job j, bool gbkSafePrompts, out int pads)
+        {
+            pads = 0;
             List<string> a = new List<string>();
             a.Add("-t"); a.Add(j.Mode);
-            a.Add("-p"); a.Add(Quote(FlattenPrompt(j.Prompt)));
+            a.Add("-p"); a.Add(QuotePrompt(j.Prompt, gbkSafePrompts, ref pads));
             a.Add("-s"); a.Add(j.Width + "," + j.Height);
 
             if (j.Mode == "fl2va")
@@ -150,7 +172,7 @@ namespace H3Studio
                 foreach (string p in j.SegPrompts)
                 {
                     if (p == null) continue;
-                    a.Add("-p"); a.Add(Quote(FlattenPrompt(p)));
+                    a.Add("-p"); a.Add(QuotePrompt(p, gbkSafePrompts, ref pads));
                 }
             }
             else
@@ -619,6 +641,180 @@ namespace H3Studio
             return null;
         }
 
+        // ---------------- 命令行编码：GBK 系统上把 UTF-8 字节原样交给后端 ----------------
+        // h3 把 argv 当 UTF-8。GBK 系统上用 CreateProcessW 启动时，子进程 CRT 会把命令行按 CP936
+        // 编成窄字节，中文路径/提示词就成了乱码，h3 打开参考图失败后直接 abort（0xC0000409）。
+        // 改用 CreateProcessA 传 UTF-8 字节：系统按 CP936 把字节解成 UTF-16 放进子进程，子进程 CRT
+        // 再按 CP936 编回窄字节 —— 只要这趟往返无损，后端拿到的就是原样的 UTF-8。
+        // 实测 CP936 里所有「首字节 0x81-0xFE + 尾字节 0x40-0xFE」组合都能无损往返，唯一会被破坏的是
+        // 「落单的首字节后面紧跟 ASCII < 0x40 或 0x7F」：E5 9B BE 31（图1）→ E5 9B 3F（图?），
+        // 尾字节和后面那个字符一起没了。提示词在这种位置补一个全角空格（E3 80 80）把落单字节吸收掉；
+        // 路径不能补，就改用 8.3 短名或复制一份到编码安全的目录。
+
+        static Encoding gbkEnc;
+        static Encoding Gbk
+        {
+            get
+            {
+                if (gbkEnc == null)
+                {
+                    try { gbkEnc = Encoding.GetEncoding(936); }
+                    catch { gbkEnc = Encoding.Default; }
+                }
+                return gbkEnc;
+            }
+        }
+
+        static bool IsGbkTrail(byte t)
+        {
+            return (t >= 0x40 && t <= 0x7E) || (t >= 0x80 && t <= 0xFE);
+        }
+
+        // 这串 UTF-8 字节经 CP936 解码再编码后是否逐字节不变（= 子进程实际能不能原样拿到）
+        public static bool IsGbkSafeBytes(byte[] utf8)
+        {
+            if (utf8 == null || utf8.Length == 0) return true;
+            try
+            {
+                byte[] rt = Gbk.GetBytes(Gbk.GetString(utf8));
+                if (rt.Length != utf8.Length) return false;
+                for (int i = 0; i < rt.Length; i++) if (rt[i] != utf8[i]) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        // 命令行里的一个参数：它后面总跟着空格或引号
+        public static bool IsGbkSafe(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return true;
+            return IsGbkSafeBytes(Encoding.UTF8.GetBytes(s + " "));
+        }
+
+        // 目录：它后面跟着反斜杠（反斜杠本身是合法尾字节，能吸收落单首字节）
+        public static bool IsGbkSafeDir(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return true;
+            return IsGbkSafeBytes(Encoding.UTF8.GetBytes(dir + "\\"));
+        }
+
+        // 提示词：把会被破坏的位置补上全角空格，返回补过的新串；pads = 补了几处
+        public static string PadPromptForGbk(string prompt, out int pads)
+        {
+            pads = 0;
+            if (string.IsNullOrEmpty(prompt)) return prompt;
+            byte[] b = Encoding.UTF8.GetBytes(prompt + " ");   // 末尾哨兵空格：参数后面一定是空格或引号
+            int n = b.Length - 1;
+            List<byte> o = new List<byte>(b.Length + 12);
+            int i = 0;
+            while (i < n)
+            {
+                byte x = b[i];
+                if (x < 0x80 || x == 0x80) { o.Add(x); i++; continue; }   // ASCII，或 0x80（单字节字符）
+                if (i + 1 < b.Length && IsGbkTrail(b[i + 1])) { o.Add(x); o.Add(b[i + 1]); i += 2; continue; }
+                o.Add(x); i++;                                            // 落单首字节：补全角空格吸收掉
+                o.Add(0xE3); o.Add(0x80); o.Add(0x80);
+                pads++;
+            }
+            return Encoding.UTF8.GetString(o.ToArray());
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetShortPathNameW(string longPath, StringBuilder shortPath, uint bufferLength);
+
+        // 8.3 短名（纯 ASCII）；拿不到或仍然不安全就返回 null
+        public static string ShortPath(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path)) return null;
+                StringBuilder sb = new StringBuilder(1024);
+                uint n = GetShortPathNameW(path, sb, (uint)sb.Capacity);
+                if (n == 0 || n >= (uint)sb.Capacity) return null;
+                string s = sb.ToString();
+                if (s.Length == 0 || !IsGbkSafe(s)) return null;
+                return s;
+            }
+            catch { return null; }
+        }
+
+        // 已存在的路径（模型目录、程序目录）：安全就原样，否则退到 8.3 短名；两条都不行返回 null
+        public static string ShortenIfUnsafe(string path, out string note)
+        {
+            note = null;
+            if (string.IsNullOrEmpty(path) || IsGbkSafe(path)) return path;
+            string sp = ShortPath(path);
+            if (sp == null) return null;
+            note = "路径含中文，在 GBK 命令行里会被破坏，改用 8.3 短名：" + sp;
+            return sp;
+        }
+
+        // 编码安全的目录，用来放需要复制/暂存的文件
+        public static string SafeStageDir()
+        {
+            string[] cands = new string[]
+            {
+                Path.Combine(AppInfo.DataDir, "refs"),
+                Path.Combine(Path.GetTempPath(), "h3-ncnn-Studio")
+            };
+            foreach (string d in cands)
+            {
+                if (!IsGbkSafeDir(d)) continue;
+                try { Directory.CreateDirectory(d); return d; } catch { }
+            }
+            return null;
+        }
+
+        // 输入文件（参考图/视频/音频、LoRA）：安全就原样；否则 8.3 短名；再不行复制一份。三条都不通返回 null
+        public static string MakePathSafe(string path, out string note)
+        {
+            note = null;
+            if (string.IsNullOrEmpty(path) || IsGbkSafe(path)) return path;
+            string sp = ShortPath(path);
+            if (sp != null)
+            {
+                note = "路径含中文，在 GBK 命令行里会被破坏，改用 8.3 短名：" + sp;
+                return sp;
+            }
+            try
+            {
+                if (!File.Exists(path)) return null;
+                string dir = SafeStageDir();
+                if (dir == null) return null;
+                FileInfo fi = new FileInfo(path);
+                string ext = Path.GetExtension(path);
+                if (ext.Length > 8) ext = ext.Substring(0, 8);
+                string dst = Path.Combine(dir, Sha1(path + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks).Substring(0, 16) + ext);
+                if (!File.Exists(dst)) File.Copy(path, dst, true);
+                if (!IsGbkSafe(dst)) return null;
+                note = "路径含中文，在 GBK 命令行里会被破坏，已复制一份到：" + dst;
+                return dst;
+            }
+            catch (Exception ex)
+            {
+                note = "复制到英文路径失败：" + ex.Message;
+                return null;
+            }
+        }
+
+        // 成片先写到编码安全的临时文件，跑完再搬到用户指定的位置；找不到安全目录返回 null
+        public static string SafeTempFile(string preferDir, string ext)
+        {
+            string[] cands = new string[] { preferDir, AppInfo.DefaultOutputRoot, AppInfo.DataDir, Path.GetTempPath() };
+            foreach (string d in cands)
+            {
+                if (string.IsNullOrEmpty(d) || !IsGbkSafeDir(d)) continue;
+                try
+                {
+                    Directory.CreateDirectory(d);
+                    string f = Path.Combine(d, "h3tmp_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ext);
+                    if (IsGbkSafe(f)) return f;
+                }
+                catch { }
+            }
+            return null;
+        }
+
         public static void SaveConfig(Dictionary<string, object> cfg)
         {
             try
@@ -684,6 +880,189 @@ namespace H3Studio
         }
     }
 
+    // 后端进程句柄：只留界面用得到的几个成员（直接启动时拿的是原生句柄，不能再靠
+    // Process.GetProcessById —— 后端几秒就崩的话那时进程早没了）
+    class H3Process
+    {
+        Process wrapped;
+        IntPtr hProcess;
+        readonly int pid;
+        bool exited;
+        int exitCode = -1;
+
+        H3Process(Process p, IntPtr h, int id) { wrapped = p; hProcess = h; pid = id; }
+
+        public static H3Process FromProcess(Process p) { return new H3Process(p, IntPtr.Zero, p.Id); }
+        public static H3Process FromHandle(IntPtr h, int id) { return new H3Process(null, h, id); }
+
+        public int Id { get { return pid; } }
+
+        void Refresh()
+        {
+            if (exited) return;
+            try
+            {
+                if (wrapped != null)
+                {
+                    if (wrapped.HasExited) { exited = true; exitCode = wrapped.ExitCode; }
+                }
+                else if (hProcess != IntPtr.Zero && H3Launcher.Wait(hProcess, 0))
+                {
+                    uint c;
+                    if (H3Launcher.TryGetExitCode(hProcess, out c)) { exited = true; exitCode = unchecked((int)c); }
+                }
+            }
+            catch { exited = true; }
+        }
+
+        public bool HasExited { get { Refresh(); return exited; } }
+
+        public int ExitCode
+        {
+            get
+            {
+                Refresh();
+                return exited ? exitCode : -1;
+            }
+        }
+
+        public void WaitForExit()
+        {
+            try
+            {
+                if (wrapped != null) wrapped.WaitForExit();
+                else if (hProcess != IntPtr.Zero) H3Launcher.Wait(hProcess, 0xFFFFFFFF);
+            }
+            catch { }
+            Refresh();
+        }
+
+        public void Close()
+        {
+            try { if (wrapped != null) { wrapped.Dispose(); wrapped = null; } } catch { }
+            try { if (hProcess != IntPtr.Zero) { H3Launcher.Close(hProcess); hProcess = IntPtr.Zero; } } catch { }
+        }
+    }
+
+    static class H3Launcher
+    {
+        const uint CREATE_NO_WINDOW = 0x08000000;
+        const int STARTF_USESTDHANDLES = 0x00000100;
+        const uint GENERIC_READ = 0x80000000;
+        const uint GENERIC_WRITE = 0x40000000;
+        const uint FILE_SHARE_READ = 0x00000001;
+        const uint FILE_SHARE_WRITE = 0x00000002;
+        const uint CREATE_ALWAYS = 2;
+        const uint OPEN_EXISTING = 3;
+        const uint FILE_ATTRIBUTE_NORMAL = 0x80;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct SECURITY_ATTRIBUTES { public int nLength; public IntPtr lpSecurityDescriptor; public int bInheritHandle; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct STARTUPINFO
+        {
+            public int cb;
+            public IntPtr lpReserved, lpDesktop, lpTitle;
+            public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+            public short wShowWindow, cbReserved2;
+            public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Ansi, ExactSpelling = true)]
+        static extern bool CreateProcessA(string app, byte[] cmdLine, IntPtr procAttr, IntPtr threadAttr, bool inherit,
+            uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern bool CreateProcessW(string app, string cmdLine, IntPtr procAttr, IntPtr threadAttr, bool inherit,
+            uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern IntPtr CreateFileW(string path, uint access, uint share, ref SECURITY_ATTRIBUTES sa,
+            uint disp, uint flags, IntPtr tmpl);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern uint WaitForSingleObject(IntPtr h, uint ms);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr h);
+
+        internal static bool Wait(IntPtr h, uint ms) { return WaitForSingleObject(h, ms) == 0; }
+        internal static bool TryGetExitCode(IntPtr h, out uint code) { return GetExitCodeProcess(h, out code); }
+        internal static void Close(IntPtr h) { CloseHandle(h); }
+
+        // 直接拉起后端：命令行按 UTF-8 字节交给 CreateProcessA，stdout/stderr 落进 logPath，stdin 接 NUL。
+        // 环境变量由调用方先设到本进程（lpEnvironment 传 NULL = 子进程继承本进程环境）。
+        public static H3Process Start(string exePath, string argLine, string workDir, string logPath, out string error)
+        {
+            error = null;
+            IntPtr hIn = IntPtr.Zero, hOut = IntPtr.Zero;
+            try
+            {
+                SECURITY_ATTRIBUTES sa = new SECURITY_ATTRIBUTES();
+                sa.nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES));
+                sa.bInheritHandle = 1;      // 子进程要继承这两个句柄当标准输出/输入
+                hIn = CreateFileW("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, ref sa, OPEN_EXISTING, 0, IntPtr.Zero);
+                hOut = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, ref sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, IntPtr.Zero);
+                if (hOut == IntPtr.Zero || hOut.ToInt64() == -1)
+                {
+                    error = "写不了运行日志 " + logPath + "（错误码 " + Marshal.GetLastWin32Error() + "）";
+                    return null;
+                }
+                STARTUPINFO si = new STARTUPINFO();
+                si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+                si.dwFlags = STARTF_USESTDHANDLES;
+                si.hStdInput = hIn;
+                si.hStdOutput = hOut;
+                si.hStdError = hOut;
+                byte[] bytes = Encoding.UTF8.GetBytes(Core.Quote(exePath) + " " + argLine + "\0");
+                PROCESS_INFORMATION pi;
+                if (!CreateProcessA(null, bytes, IntPtr.Zero, IntPtr.Zero, true, CREATE_NO_WINDOW,
+                        IntPtr.Zero, workDir, ref si, out pi))
+                {
+                    error = "CreateProcess 失败（错误码 " + Marshal.GetLastWin32Error() + "）";
+                    return null;
+                }
+                CloseHandle(pi.hThread);
+                hIn = IntPtr.Zero; hOut = IntPtr.Zero;   // 子进程已有自己的副本
+                return H3Process.FromHandle(pi.hProcess, pi.dwProcessId);
+            }
+            catch (Exception ex) { error = ex.Message; return null; }
+            finally
+            {
+                if (hIn != IntPtr.Zero) CloseHandle(hIn);
+                if (hOut != IntPtr.Zero) CloseHandle(hOut);
+            }
+        }
+
+        // 旧的 cmd 退路（H3_USE_CMD=1）：cmd.exe 从批处理里执行，批处理自己重定向日志
+        public static H3Process StartCmd(string batPath, string workDir, out string error)
+        {
+            error = null;
+            try
+            {
+                STARTUPINFO si = new STARTUPINFO();
+                si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+                PROCESS_INFORMATION pi;
+                if (!CreateProcessW(null, "cmd.exe /c \"" + batPath + "\"", IntPtr.Zero, IntPtr.Zero, false,
+                        CREATE_NO_WINDOW, IntPtr.Zero, workDir, ref si, out pi))
+                {
+                    error = "CreateProcess 失败（错误码 " + Marshal.GetLastWin32Error() + "）";
+                    return null;
+                }
+                CloseHandle(pi.hThread);
+                return H3Process.FromHandle(pi.hProcess, pi.dwProcessId);
+            }
+            catch (Exception ex) { error = ex.Message; return null; }
+        }
+    }
+
     static class Program
     {
         public static bool ShotMode = false;
@@ -692,6 +1071,7 @@ namespace H3Studio
 
         // --run 自动跑：把界面控件按参数填好，再走与点「开始生成」完全相同的路径
         public static bool AutoMode = false;
+        public static bool RunEstimate = false;   // --run --estimate：只算显存规划，不跑推理
         public static Dictionary<string, string> RunOptions = new Dictionary<string, string>();
         public static List<string> RunImages = new List<string>();
         public static string AutoLogPath = null;
@@ -722,11 +1102,13 @@ namespace H3Studio
                 if (a == "--shot") { shot = true; if (i + 1 < args.Length && !args[i + 1].StartsWith("-")) ShotPath = args[++i]; }
                 else if (a == "--selftest") selftest = true;
                 else if (a == "--run") { AutoMode = true; }
+                else if (a == "--estimate") { RunEstimate = true; }
                 else if (a == "--prompt" && i + 1 < args.Length) RunOptions["prompt"] = args[++i];
                 else if (a == "--out" && i + 1 < args.Length) RunOptions["out"] = args[++i];
                 else if (a == "--mode" && i + 1 < args.Length) RunOptions["mode"] = args[++i];
                 else if (a == "--steps" && i + 1 < args.Length) RunOptions["steps"] = args[++i];
                 else if (a == "--vram" && i + 1 < args.Length) RunOptions["vram"] = args[++i];
+                else if (a == "--ram" && i + 1 < args.Length) RunOptions["ram"] = args[++i];
                 else if (a == "--frames" && i + 1 < args.Length) RunOptions["frames"] = args[++i];
                 else if (a == "--w" && i + 1 < args.Length) RunOptions["w"] = args[++i];
                 else if (a == "--h" && i + 1 < args.Length) RunOptions["h"] = args[++i];
