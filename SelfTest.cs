@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 
 namespace H3Studio
 {
@@ -183,6 +184,30 @@ namespace H3Studio
             string mlLine = Core.BuildArgumentLine(mlJob);
             check(mlLine.IndexOf('\n') < 0 && mlLine.IndexOf('\r') < 0, "提示词：拼出的命令行里没有换行");
             check(mlLine.Contains("line1 line2"), "提示词：多行合并成一段");
+
+            // 17) 命令行编码：GBK 系统上中文参数会不会被系统破坏（后端把 argv 当 UTF-8）
+            check(Core.IsGbkSafe("plain ascii path"), "编码：纯英文路径安全");
+            check(Core.IsGbkSafe(@"E:\resource\测试\美女\微信图片_20261202164016_44841_43.png"), "编码：常见中文路径安全");
+            check(Core.IsGbkSafe(@"E:\out\文件夹\"), "编码：文件夹+反斜杠安全（反斜杠能吸收落单字节）");
+            check(!Core.IsGbkSafe(@"E:\out\文件夹.png"), "编码：文件夹.png 不安全（落单首字节 + 点号）");
+            int pads;
+            string p1 = Core.PadPromptForGbk("图1中的女人在街上走", out pads);
+            check(pads == 1 && Core.IsGbkSafe(p1), "编码：图1… 补 1 处后安全");
+            string p2 = Core.PadPromptForGbk("女孩跳", out pads);
+            check(pads == 1 && p2.EndsWith("\u3000") && Core.IsGbkSafe(p2), "编码：句末中文补 1 处");
+            string p3 = Core.PadPromptForGbk("a red teapot", out pads);
+            check(pads == 0 && p3 == "a red teapot", "编码：纯英文提示词不动");
+            string p4 = Core.PadPromptForGbk("图A", out pads);
+            check(pads == 0 && p4 == "图A", "编码：中文后面跟字母不用补");
+            H3Job enc = new H3Job();
+            enc.Mode = "ref2va";
+            enc.Prompt = "图1中的女人在街上走";
+            enc.Output = @"E:\o\a.webm";
+            enc.Images.Add(@"E:\resource\测试\美女\微信图片_20261202164016_44841_43.png");
+            int encPads;
+            string encLine = Core.BuildArgumentLine(enc, true, out encPads);
+            check(encPads == 1 && Core.IsGbkSafeBytes(Encoding.UTF8.GetBytes(encLine)), "编码：整条命令行往返无损");
+            check(!Core.BuildArgumentLine(enc).Contains("\u3000"), "编码：复制命令行用不补的版本");
 
             if (log != null) log("---- 自检结束：失败 " + fail + " 项 ----");
             return fail;
