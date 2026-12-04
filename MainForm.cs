@@ -404,7 +404,7 @@ namespace H3Studio
             tabFL.Controls.Add(txtPromptFL);
 
             Label l3 = new Label();
-            l3.Text = "关键帧（按顺序；2 张＝首尾，多张＝中间关键帧）";
+            l3.Text = "关键帧（1 张＝只要首帧、尾帧自由；2 张＝首尾；多张＝中间关键帧）";
             l3.SetBounds(12, 96, 520, 20);
             tabFL.Controls.Add(l3);
 
