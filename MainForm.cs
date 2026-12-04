@@ -16,6 +16,9 @@ namespace H3Studio
 {
     class MainForm : Form
     {
+        // 窗口拉伸时各控件的伸缩方式（原先全是写死坐标，拉大只多白边）
+        internal enum StretchMode { W, WH, MoveX, MoveXW }
+
         // 头部
         TextBox txtExe;
         Button btnPickExe;
@@ -54,6 +57,13 @@ namespace H3Studio
         System.Windows.Forms.Timer hwTimer;
         int lastVramTotal, lastVramFree;
         float uiScale = 1f;
+
+        // 布局基准：FitToScreen 之后记下每个控件的原始矩形，窗口尺寸变化时按增量重排
+        Dictionary<Control, Rectangle> layBase = new Dictionary<Control, Rectangle>();
+        Dictionary<Control, StretchMode> layMode = new Dictionary<Control, StretchMode>();
+        bool layReady;
+        Size layAnchor;
+        int wantWinW, wantWinH;      // 上次关闭时的窗口尺寸（settings.json）
         ToolTip tip;
         ProgressBar bar;
         RichTextBox txtLog;
@@ -184,9 +194,67 @@ namespace H3Studio
         {
             base.OnLoad(e);
             FitToScreen();
+            // 记下缩放后的基准尺寸：之后窗口拉宽/拉高都按相对基准的增量重排
+            foreach (KeyValuePair<Control, StretchMode> kv in layMode)
+            {
+                try { layBase[kv.Key] = kv.Key.Bounds; } catch { }
+            }
+            layReady = true;
+            ApplyStretch();
         }
 
-        // 屏幕装不下就整体缩小（1080p 笔记本常见 125% 缩放），保证底部日志框完整可见
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ApplyStretch();
+        }
+
+        // 注册一个跟随窗口伸缩的控件（宽 +dx；WH 再加上高 +dy；MoveX 只右移；MoveXW 右移且加宽）
+        void AddStretch(Control c, StretchMode m)
+        {
+            if (c == null) return;
+            layMode[c] = m;
+        }
+
+        void ApplyStretch()
+        {
+            if (!layReady) return;
+            int dx = ClientSize.Width - layAnchor.Width;
+            int dy = ClientSize.Height - layAnchor.Height;
+            if (dx == 0 && dy == 0) return;
+            SuspendLayout();
+            try
+            {
+                foreach (KeyValuePair<Control, StretchMode> kv in layMode)
+                {
+                    Control c = kv.Key;
+                    Rectangle b;
+                    if (c == null || !layBase.TryGetValue(c, out b)) continue;
+                    try
+                    {
+                        c.Bounds = StretchRect(b, kv.Value, dx, dy);
+                    }
+                    catch { }
+                }
+            }
+            finally { ResumeLayout(true); }
+        }
+
+        // 纯计算：按伸缩方式算出控件新矩形（自检直接测这个，不依赖真窗口）
+        internal static Rectangle StretchRect(Rectangle b, StretchMode m, int dx, int dy)
+        {
+            switch (m)
+            {
+                case StretchMode.W: return new Rectangle(b.X, b.Y, Math.Max(40, b.Width + dx), b.Height);
+                case StretchMode.WH: return new Rectangle(b.X, b.Y, Math.Max(40, b.Width + dx), Math.Max(40, b.Height + dy));
+                case StretchMode.MoveX: return new Rectangle(b.X + dx, b.Y, b.Width, b.Height);
+                case StretchMode.MoveXW: return new Rectangle(b.X + dx, b.Y, Math.Max(20, b.Width + dx), b.Height);
+            }
+            return b;
+        }
+
+        // 1) 屏幕装不下就整体缩小（1080p 笔记本常见 125% 缩放），保证底部日志框完整可见
+        // 2) 然后恢复上次关窗时的窗口尺寸（限定在工作区内，且不小于当前最小尺寸）
         void FitToScreen()
         {
             try
@@ -195,20 +263,28 @@ namespace H3Studio
                 string env = Environment.GetEnvironmentVariable("H3_TEST_FIT");
                 if (!string.IsNullOrEmpty(env)) float.TryParse(env, NumberStyles.Float, CultureInfo.InvariantCulture, out force);
                 Rectangle wa = Screen.FromControl(this).WorkingArea;
-                float f;
+                float f = 1f;
                 if (force > 0f) f = force;
-                else
-                {
-                    if (Height + 16 <= wa.Height && Width + 16 <= wa.Width) return;
+                else if (Height + 16 > wa.Height || Width + 16 > wa.Width)
                     f = Math.Min(1f, Math.Min((float)(wa.Height - 16) / Height, (float)(wa.Width - 16) / Width));
+                if (f < 0.99f)
+                {
+                    if (f < 0.6f) f = 0.6f;
+                    uiScale = f;
+                    Scale(new SizeF(f, f));
+                    ClientSize = new Size((int)(1020 * f), (int)(900 * f));
+                    MinimumSize = new Size((int)(1020 * f), (int)(900 * f));
+                    ShowAdCard();   // 名片字体跟着缩放，别让底部日志框截掉
                 }
-                if (f >= 0.99f) return;
-                if (f < 0.6f) f = 0.6f;
-                uiScale = f;
-                Scale(new SizeF(f, f));
-                ClientSize = new Size((int)(1020 * f), (int)(900 * f));
-                MinimumSize = new Size((int)(1020 * f), (int)(900 * f));
-                ShowAdCard();   // 名片字体跟着缩放，别让底部日志框截掉
+                // 设计基准尺寸：控件坐标都是按这个尺寸摆的，窗口比它大多少就铺多宽
+                layAnchor = new Size((int)(1020 * f), (int)(900 * f));
+
+                if (wantWinW > 0 && wantWinH > 0)
+                {
+                    int w = Math.Max(ClientSize.Width, Math.Min(wantWinW, wa.Width - 24));
+                    int h = Math.Max(ClientSize.Height, Math.Min(wantWinH, wa.Height - 24));
+                    if (w != ClientSize.Width || h != ClientSize.Height) ClientSize = new Size(w, h);
+                }
             }
             catch { }
         }
@@ -277,6 +353,12 @@ namespace H3Studio
             lblExeState.Text = "检查中…";
             lblExeState.ForeColor = Color.FromArgb(255, 226, 150);
             head.Controls.Add(lblExeState);
+
+            // 拉宽时：头部铺满，程序路径框变长，「选择」按钮跟着右移
+            AddStretch(head, StretchMode.W);
+            AddStretch(txtExe, StretchMode.W);
+            AddStretch(btnPickExe, StretchMode.MoveX);
+            AddStretch(lblExeState, StretchMode.W);
         }
 
         void BuildTabs()
@@ -480,6 +562,23 @@ namespace H3Studio
             };
             tabRef.Controls.Add(chkAspectRef);
             UpdateRefVidEdgeState();
+
+            // 拉宽时：页签铺满，提示词框 / 列表右侧那列输入框跟着变宽，右侧按钮跟着右移
+            AddStretch(tabs, StretchMode.W);
+            AddStretch(txtPromptT2, StretchMode.W);
+            AddStretch(hint, StretchMode.W);
+            AddStretch(txtPromptFL, StretchMode.W);
+            AddStretch(txtSegFrames, StretchMode.W);
+            AddStretch(txtSegPrompts, StretchMode.W);
+            AddStretch(chkAspectFL, StretchMode.W);
+            AddStretch(txtLastImage, StretchMode.W);
+            AddStretch(btnPickLast, StretchMode.MoveX);
+            AddStretch(txtPromptRef, StretchMode.W);
+            AddStretch(txtRefVideo, StretchMode.W);
+            AddStretch(btnPickRefVideo, StretchMode.MoveX);
+            AddStretch(txtRefAudio, StretchMode.W);
+            AddStretch(btnPickRefAudio, StretchMode.MoveX);
+            AddStretch(chkAspectRef, StretchMode.MoveX);
         }
 
         TextBox MakePrompt()
@@ -654,6 +753,10 @@ namespace H3Studio
             tmpHint.ForeColor = Color.Gray;
             tmpHint.SetBounds(726, 166, 260, 20);
             g.Controls.Add(tmpHint);
+
+            // 拉宽时：参数区铺满，「额外参数」输入框跟着变长（其余输入框右边都紧挨按钮，不再加宽）
+            AddStretch(g, StretchMode.W);
+            AddStretch(txtExtra, StretchMode.W);
         }
 
         // 标签必须按文字自适应宽度：固定宽度会盖住右边紧挨着的输入框（z-order 在前）
@@ -840,6 +943,16 @@ namespace H3Studio
             // 两张二维码并排在名片右侧（不单独加框，直接压在日志框白底上）
             picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 517, 712, 145, 148);
             picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 676, 716, 140, 140);
+
+            // 拉宽时：输出框变长，「另存」和右侧按钮跟着右移，硬件信息贴右边
+            // 拉高时：只有日志框变高（上半部分参数区不动，日志是主要看的地方）
+            AddStretch(txtOutput, StretchMode.W);
+            AddStretch(btnPickOutput, StretchMode.MoveX);
+            AddStretch(btnGpu, StretchMode.MoveX);
+            AddStretch(btnModels, StretchMode.MoveX);
+            AddStretch(btnPreset, StretchMode.MoveX);
+            AddStretch(lblHwInfo, StretchMode.MoveX);
+            AddStretch(txtLog, StretchMode.WH);
         }
 
         PictureBox MakeQrPicture(string resName, string fileName, int x, int y, int w, int h)
@@ -2020,6 +2133,8 @@ namespace H3Studio
                 SyncOutputExtension();
                 chkAspectFL.Checked = Core.GetInt(c, "aspectFL", 0) != 0;
                 chkAspectRef.Checked = Core.GetInt(c, "aspectRef", 0) != 0;
+                wantWinW = Core.GetInt(c, "winw", 0);
+                wantWinH = Core.GetInt(c, "winh", 0);
             }
             catch { }
             finally { loadingConfig = false; }
@@ -2094,6 +2209,8 @@ namespace H3Studio
             c["output"] = txtOutput.Text.Trim();
             c["aspectFL"] = chkAspectFL.Checked ? 1 : 0;
             c["aspectRef"] = chkAspectRef.Checked ? 1 : 0;
+            c["winw"] = ClientSize.Width;
+            c["winh"] = ClientSize.Height;
             Core.SaveConfig(c);
         }
 
