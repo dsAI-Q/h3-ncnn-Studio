@@ -1472,6 +1472,15 @@ namespace H3Studio
             }
             catch { }
             H3Job j = BuildJob(estimate);
+            // RAM 预算填 0 = 自动：按当前可用内存留 4 GB 给系统，剩下的才给 h3（它会按这个数走磁盘分页）。
+            // 直接把 0 交给 h3 会让它把可用内存吃干净，系统只剩 1~2 GB。
+            if (j.RamBudget <= 0)
+            {
+                long availMb = Core.AvailPhysMB();
+                int autoRam = (int)Math.Max(4096, Math.Min(262144, availMb - 4096));
+                j.RamBudget = autoRam;
+                preNotes.Add("RAM 预算：自动 → " + autoRam + " MiB（当前可用 " + availMb + " MB，预留 4096 MB 给系统，余下的走磁盘分页）");
+            }
             SetDefaultOutput(j);
             // 输出扩展名必须和当前格式一致，否则会出“webm 里装 mp4”或名字对不上的问题
             string wantExt = j.Mp4 ? ".mp4" : "." + j.Format;
