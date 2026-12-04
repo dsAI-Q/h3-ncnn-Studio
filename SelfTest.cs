@@ -141,6 +141,10 @@ namespace H3Studio
             check(CountOf(a, "--lora ") == 2, "高级：两个 --lora");
             check(a.Contains("--lora-scale 0.8") && !a.Contains("0.8,1.2"), "高级：多个 lora 只传一个强度（h3 不收逗号列表）");
 
+            // 11b) 输出文件名：自动名每次换新，不覆盖旧成品
+            check(MainForm.IsAutoOutputName(@"E:\out\20261204_1414\h3_ref2va_141450.mp4"), "输出名：自动生成的默认名能识别");
+            check(!MainForm.IsAutoOutputName(@"E:\out\我的成片.mp4"), "输出名：手写的名字不当默认名");
+
             // 12) estimate 开关
             H3Job est = new H3Job();
             est.Prompt = "x"; est.Output = @"E:\o\a.webm"; est.Estimate = true;
