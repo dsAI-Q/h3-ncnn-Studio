@@ -1365,6 +1365,23 @@ namespace H3Studio
                 ApplyAspectFromFirstImage(FirstOf(lstRefs), true);
 
             SnapResolution();
+            // 显存预算不能超过当前空闲：h3 按预算去分配，超了会直接 abort（0xC0000409，3~4 秒就退）
+            List<string> preNotes = new List<string>();
+            try
+            {
+                int vt, vf;
+                if (QueryVram(out vt, out vf) && vf > 0)
+                {
+                    int want = (int)numVram.Value;
+                    int limit = Math.Max(1024, vf - 512);
+                    if (want > limit)
+                    {
+                        numVram.Value = Math.Min((int)numVram.Maximum, limit);
+                        preNotes.Add("显存预算 " + want + " → " + limit + " MiB（当前空闲 " + vf + " MiB，自动留 512 MiB 余量）");
+                    }
+                }
+            }
+            catch { }
             H3Job j = BuildJob(estimate);
             SetDefaultOutput(j);
             // 输出扩展名必须和当前格式一致，否则会出“webm 里装 mp4”或名字对不上的问题
@@ -1403,6 +1420,7 @@ namespace H3Studio
 
             // 参考图/关键帧：PNG 里带大量 ComfyUI 元数据会让 h3 崩，先换成干净副本
             List<string> refNotes = new List<string>();
+            refNotes.AddRange(preNotes);
             SanitizeInputImages(j, refNotes);
 
             txtOutput.Text = j.Output;
@@ -1631,6 +1649,17 @@ namespace H3Studio
             catch { }
         }
 
+        // 日志里是否出现过某段关键字（用来判断 h3 崩溃发生在哪个阶段）
+        static bool LogHasPhrase(string path, string phrase)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+                return File.ReadAllText(path).IndexOf(phrase, StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            catch { return false; }
+        }
+
         // 开始生成：清空名片，切到实时日志
         void BeginRunLog()
         {
@@ -1807,6 +1836,11 @@ namespace H3Studio
                     Append("=== 没收到 h3 的任何输出（日志文件也没生成）：这条命令行没被 cmd 正确执行。"
                          + "多半是提示词里有换行或未转义的特殊字符（< > | & ^ %）。"
                          + "提示词的换行已自动合并，若仍失败请把提示词里的 < > | & ^ % 去掉或换成全角再试。");
+                // 连模型都没开始加载就崩：h3 在内存规划阶段直接 abort，基本都是资源不够
+                if (rc == -1073740791 && !LogHasPhrase(runLogPath, "loading"))
+                    Append("=== 这次在加载模型之前就崩了：多半是内存/显存不够。"
+                         + "先关掉浏览器等占内存的程序（这个分辨率+时长峰值要 30 GB 以上），"
+                         + "或把分辨率/时长调小、显存预算调低再试。");
             }
 
             if (Program.AutoMode)
