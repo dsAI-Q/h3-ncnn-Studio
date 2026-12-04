@@ -21,7 +21,7 @@ namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.4.12";
+        public const string Version = "0.4.13";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -210,10 +210,14 @@ namespace H3Studio
             }
             if (j.LoRas.Count > 0)
             {
-                List<string> sc = new List<string>();
-                for (int i = 0; i < j.LoRas.Count; i++)
-                    sc.Add((i < j.LoRaScales.Count ? j.LoRaScales[i] : 1.0).ToString("0.###", CultureInfo.InvariantCulture));
-                a.Add("--lora-scale"); a.Add(string.Join(",", sc.ToArray()));
+                // h3 的 --lora-scale 只收一个数值（实测传 "1,1" 会报 invalid --lora-scale value），
+                // 多个 LoRA 只能共用一个强度；为 1 时不传，走默认值。
+                double sc = j.LoRaScales.Count > 0 ? j.LoRaScales[0] : 1.0;
+                if (Math.Abs(sc - 1.0) > 0.0001)
+                {
+                    a.Add("--lora-scale");
+                    a.Add(sc.ToString("0.###", CultureInfo.InvariantCulture));
+                }
             }
             if (j.Estimate) a.Add("--estimate-memory");
             if (!string.IsNullOrEmpty(j.Extra)) a.Add(j.Extra);
