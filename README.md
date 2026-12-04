@@ -112,7 +112,48 @@ h3-ncnn-Studio.exe --run --prompt "..." --steps 6 --vram 12288 --out out.webm
   拼完再把整条命令行做一次 CP936 往返自检，不过就不启动。
 - 设 `H3_USE_CMD=1` 可以退回旧的「写 .cmd 让 cmd.exe 执行」方式（排障用；那条路中文参数会乱码）。
 
+## LoRA 放在哪（换电脑也能用）
+
+放 **`h3-ncnn-vulkan.exe` 同级的 `loras\` 目录**，整个 `h3-ncnn-vulkan` 目录拷到新机器就能直接用：
+
+```
+h3-ncnn-vulkan\
+    h3-ncnn-vulkan.exe
+    loras\                                    ← LoRA 放这里
+        pika_h3_flex_ref2va_v1_bf16.safetensors
+    models\h3\
+```
+
+- **目录名和文件名都用英文**：h3 走 ANSI 接口读文件，路径里有中文会报
+  `cannot read safetensors file`（例如放在 ComfyUI 的 `loras\H3\加速\` 下就用不了）。
+- 界面点「LoRA 添加…」默认打开这个目录；如果你从别处选（比如 ComfyUI 的 loras），
+  工具会**自动复制一份到 `loras\`** 再交给 h3。
+- 挂上加速 LoRA 后，工具会**按文件名自动把「步数」填好**（pika→5、8step→9、4step→5、2step→3），
+  可以在「步数」里手动改回。
+
+**实测可用的加速 LoRA**
+
+| LoRA 文件名 | 适用模式 | 步数 | 提速 |
+|---|---|---|---|
+| `pika_h3_flex_ref2va_v1_bf16.safetensors` | Ref2VA | 5（4 次 forward） | 约 12 倍 |
+| `minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors` | Ref2VA | 9（8 次 forward） | 约 6 倍 |
+| `pi_h3_2step_adapter.safetensors` | **仅 T2VA / FL2VA** | 3（2 次 forward） | Ref2VA 用不了 |
+
+`pi_h3_*_dwd_adapter_*` 需要另外的 pixel refiner 模型；`minimax_h3_ref2v_turbo_4step_v1.0_768p_bf16`
+不是 ncnn 能读的格式（报 `no H3 LoRA tensors found`）。
+
+**不挂 LoRA 的提速办法**：把「rough」从 0 改成 2 或 3（复用 K/V，约省 12%~24%，但会改变动作和声音）。
+
 ## 更新记录
+
+**0.4.12**
+- **LoRA 有了固定位置**：`h3-ncnn-vulkan.exe` 同级的 `loras\` 目录，换电脑整目录拷走就能用；
+  「LoRA 添加…」默认打开这里
+- 选中**中文路径**的 LoRA（比如 ComfyUI 的 `loras\H3\加速\`）会**自动复制一份到 `loras\`** 再用，
+  因为 h3 走 ANSI 接口读文件，中文路径直接报 `cannot read safetensors file`
+- 挂上加速 LoRA 后**按文件名自动填步数**：pika→5、8step→9、4step→5、2step→3
+- README 新增「LoRA 放在哪」一节，写明推荐的两个 Ref2VA 加速 LoRA 和对应步数，
+  以及 pi-H3 只能用于 T2VA/FL2VA
 
 **0.4.11**
 - **「RAM 预算」填 0 时改成按本机可用内存自动算**：`预算 = 可用内存 − 4096 MB`（下限 4096），
