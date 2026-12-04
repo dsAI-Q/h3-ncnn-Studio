@@ -21,7 +21,7 @@ namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.4.6";
+        public const string Version = "0.4.7";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -108,7 +108,26 @@ namespace H3Studio
             new Regex(@"(\d+(?:\.\d+)?)\s*%")
         };
 
+        // 提示词不能带换行：整条命令行是交给 cmd.exe 执行的，换行会把命令行切断，
+        // 末尾的 1>run-*.log 重定向就丢了 —— 表现是 h3 零输出、日志文件根本不生成。
+        // h3 的 -p 本来就是一段文本，换行没有语义，这里把行间折成单个空格。
+        public static string FlattenPrompt(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return s;
+            string[] lines = s.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            StringBuilder sb = new StringBuilder(s.Length);
+            foreach (string ln in lines)
+            {
+                string t = ln.Trim();
+                if (t.Length == 0) continue;
+                if (sb.Length > 0) sb.Append(' ');
+                sb.Append(t);
+            }
+            return sb.ToString();
+        }
+
         public static string Quote(string s)
+
         {
             if (s == null) s = "";
             if (s.Length > 0 && s.IndexOfAny(new char[] { ' ', '\t', '"' }) < 0) return s;
@@ -119,7 +138,7 @@ namespace H3Studio
         {
             List<string> a = new List<string>();
             a.Add("-t"); a.Add(j.Mode);
-            a.Add("-p"); a.Add(Quote(j.Prompt));
+            a.Add("-p"); a.Add(Quote(FlattenPrompt(j.Prompt)));
             a.Add("-s"); a.Add(j.Width + "," + j.Height);
 
             if (j.Mode == "fl2va")
@@ -131,7 +150,7 @@ namespace H3Studio
                 foreach (string p in j.SegPrompts)
                 {
                     if (p == null) continue;
-                    a.Add("-p"); a.Add(Quote(p));
+                    a.Add("-p"); a.Add(Quote(FlattenPrompt(p)));
                 }
             }
             else
