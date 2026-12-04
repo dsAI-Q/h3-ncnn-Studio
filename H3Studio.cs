@@ -21,7 +21,7 @@ namespace H3Studio
 {
     static class AppInfo
     {
-        public const string Version = "0.4.11";
+        public const string Version = "0.4.12";
         public const string DefaultH3Exe = @"E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe";
         public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string DataDir
@@ -127,8 +127,15 @@ namespace H3Studio
             return sb.ToString();
         }
 
-        public static string Quote(string s)
+        // h3 打开文件走 ANSI 接口，路径里有中文就报 cannot read safetensors file
+        public static bool HasNonAscii(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            foreach (char c in s) if (c > 0x7F) return true;
+            return false;
+        }
 
+        public static string Quote(string s)
         {
             if (s == null) s = "";
             if (s.Length > 0 && s.IndexOfAny(new char[] { ' ', '\t', '"' }) < 0) return s;
