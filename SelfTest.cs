@@ -160,6 +160,18 @@ namespace H3Studio
             check(AppInfo.DefaultOutputRoot.EndsWith("output"), "默认输出根目录在 output");
             check(AppInfo.DefaultModelDir.EndsWith("h3"), "默认模型目录以 h3 结尾");
 
+            // 15) 窗口拉伸：横向按增量铺满，纵向只给日志框加高
+            System.Drawing.Rectangle log0 = new System.Drawing.Rectangle(12, 702, 996, 186);
+            System.Drawing.Rectangle logW = MainForm.StretchRect(log0, MainForm.StretchMode.W, 400, 200);
+            check(logW.Width == 1396 && logW.Height == 186, "拉伸：拉宽只加宽，日志框高度不变");
+            System.Drawing.Rectangle logWH = MainForm.StretchRect(log0, MainForm.StretchMode.WH, 400, 200);
+            check(logWH.Width == 1396 && logWH.Height == 386, "拉伸：拉宽拉高，日志框宽高一起长");
+            System.Drawing.Rectangle btn0 = new System.Drawing.Rectangle(896, 4, 56, 25);
+            System.Drawing.Rectangle btnX = MainForm.StretchRect(btn0, MainForm.StretchMode.MoveX, 400, 0);
+            check(btnX.X == 1296 && btnX.Width == 56, "拉伸：右侧按钮只右移不变宽");
+            System.Drawing.Rectangle narrow = MainForm.StretchRect(log0, MainForm.StretchMode.W, -2000, 0);
+            check(narrow.Width == 40, "拉伸：窗口被压小时宽度有下限保护");
+
             if (log != null) log("---- 自检结束：失败 " + fail + " 项 ----");
             return fail;
         }
