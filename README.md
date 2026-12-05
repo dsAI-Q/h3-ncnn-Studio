@@ -3,6 +3,12 @@
 把 [h3-ncnn-vulkan](https://github.com/nihui/h3-ncnn-vulkan)（MiniMax-H3 的 ncnn/Vulkan 版，纯 CLI）封装成 Windows 桌面工具。
 三种工作流、全部命令行参数都能在界面上调，底层仍然调用原来的 `h3-ncnn-vulkan.exe`，不重写推理。
 
+> **下载**：[最新版 Release](https://github.com/dsAI-Q/h3-ncnn-Studio/releases/latest)
+> —— `h3-ncnn-Studio.exe` 是单文件，双击即用；`h3-ncnn-Studio-portable.zip` 里多带一个 aria2c。
+>
+> **许可证**：[MIT](LICENSE)，可自由使用、修改、分发（保留版权声明即可）。
+> 第三方组件（h3 后端、aria2c、ffmpeg）的许可见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
 ![主界面](screenshots/main.png)
 
 ## 新功能（0.2.4）
@@ -53,8 +59,9 @@
 
 ## 快速开始
 
-1. 确认 `E:\h3-ncnn-vulkan\h3-ncnn-vulkan.exe` 与 `models\h3`（41 个文件 / 191.9 GB）就绪；
-   换机器就在右上角「程序」里重选，模型目录一行会显示 `6/6 子目录（完整）`。
+1. 准备 `h3-ncnn-vulkan.exe` 和模型目录（`models\h3`，41 个文件 / 191.9 GB，
+   可以在工具里点「下载全套模型」自动下），放在任意**英文路径**下，例如 `D:\h3-ncnn-vulkan\`；
+   在右上角「程序路径」里指到那个 exe（或直接选它所在的文件夹），旁边会显示 `模型目录 6/6 子目录（完整）`。
 2. 选页签、填提示词；16 GB 显卡先用 `384×256 / 56 帧` 试跑。
 3. 显存不够（`available VRAM fell below…`）时点「检测显存」，它会把预算调到「空闲 − 512」。
 
@@ -76,7 +83,7 @@
 - Ref2VA 的「图像短边」默认 512；2048 会要 16 GB 单缓冲，超过 Vulkan 4 GB 上限。
 - 极少数情况下首次为某个步数烘焙调制缓存会报 `cannot create temporary modulation bank: Permission denied`：
   用界面上的「复制命令行」在 cmd 里跑一次同样参数（bank 会写进模型目录），之后 GUI 直接复用即可。
-- 本工具不修改 `E:\h3-ncnn-vulkan` 里的程序与模型，只往 `output\` 写产物。
+- 本工具不修改 h3 的程序与模型目录，只往 `output\` 写产物。
 - 中文路径/提示词现在可以用了，前提是所在盘有 8.3 短名（默认就有）：否则输入文件会被复制一份到
   `data\refs`；模型目录和 h3 程序本身必须能用 8.3 短名表示（放纯英文目录最省事）。
 - 「复制命令行」给的是能粘进 cmd 的写法，中文参数在 cmd 里直接跑仍然会乱码崩溃；中文请在界面里运行。
@@ -228,7 +235,7 @@ h3-ncnn-vulkan\
 **0.2.5**
 - 修「另存…」：输出框为空时，保存对话框没有文件名、`保存` 是灰的点不了
   —— 现在自动预填 `h3_模式_时间戳.webm`，过滤器加 mp4，选完自动同步输出格式
-- 对话框会先确保输出目录存在（默认 `E:\h3-ncnn-vulkan\output`）
+- 对话框会先确保输出目录存在（默认 `<h3 程序目录>\output`）
 
 **0.2.4**
 - 「帧数」输入框改为「时长(秒)」：h3 固定 24 fps，工具自动换算帧数（`SecondsToFrames`，四舍五入，最少 1 帧）
@@ -266,5 +273,11 @@ h3-ncnn-vulkan\
 
 ## 许可
 
-- 本项目只是命令行前端；`h3-ncnn-vulkan` 代码 Apache-2.0，模型权重受 MiniMax H3 Community License。
-- 本仓库不含模型文件。
+- **界面程序（本仓库）**：**MIT**，见 [LICENSE](LICENSE)。可以商用、修改、二次分发，保留版权声明即可。
+- **推理后端** `h3-ncnn-vulkan`：本工具只调用、不包含；其代码为 Apache-2.0，
+  **模型权重受 MiniMax H3 Community License 约束**，商用前请自行阅读模型许可。
+- **aria2c**：便携包里附带的那份单独以 **GPLv2** 分发，原文见包内 `LICENSE-aria2.txt`。
+- **ffmpeg**：不附带，MP4 输出需自备。
+- 本仓库**不含**任何模型文件。
+
+详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
